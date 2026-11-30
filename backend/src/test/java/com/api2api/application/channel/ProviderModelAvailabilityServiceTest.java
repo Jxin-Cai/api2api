@@ -313,9 +313,9 @@ class ProviderModelAvailabilityServiceTest {
     }
 
     @Test
-    void test_hides_model_when_only_unapproved_channel_supports_it() {
+    void test_hides_model_when_only_blocked_channel_supports_it() {
         // Arrange
-        var group = groupWithChannels(Set.of(ProviderChannelId.of(2L)));
+        var group = groupBlocking(Set.of(ProviderChannelId.of(1L)));
         when(repository.findAll()).thenReturn(List.of(channel(1)));
         when(groups.findById(group.getId())).thenReturn(java.util.Optional.of(group));
         // Act / Assert
@@ -323,12 +323,14 @@ class ProviderModelAvailabilityServiceTest {
     }
 
     @Test
-    void test_denies_all_routes_when_group_has_no_allowed_channels() {
+    void test_allows_every_channel_when_group_blocks_none() {
         // Arrange
-        var group = groupWithChannels(Set.of());
+        var group = groupBlocking(Set.of());
         when(groups.findById(group.getId())).thenReturn(java.util.Optional.of(group));
         // Act / Assert
-        assertThat(service.allowedChannels(group.getId(), List.of(channel(1), channel(2)))).isEmpty();
+        assertThat(service.allowedChannels(group.getId(), List.of(channel(1), channel(2))))
+                .extracting(ProviderChannel::id)
+                .containsExactly(ProviderChannelId.of(1L), ProviderChannelId.of(2L));
     }
 
     @Test
@@ -340,12 +342,12 @@ class ProviderModelAvailabilityServiceTest {
     @Test
     void test_applies_channel_updates_when_same_key_lists_models_again() {
         // Arrange
-        var group = groupWithChannels(Set.of(ProviderChannelId.of(1L)));
+        var group = groupBlocking(Set.of());
         when(repository.findAll()).thenReturn(List.of(channel(1)));
         when(groups.findById(group.getId())).thenReturn(java.util.Optional.of(group));
         var before = service.availableModels(group.getId());
         // Act
-        group.changeAllowedChannels(Set.of(ProviderChannelId.of(2L)), NOW);
+        group.changeBlockedChannels(Set.of(ProviderChannelId.of(1L)), NOW);
         var after = service.availableModels(group.getId());
         // Assert
         assertThat(List.of(before, after)).containsExactly(Set.of(MODEL), Set.of());
@@ -360,12 +362,12 @@ class ProviderModelAvailabilityServiceTest {
                 .isInstanceOf(com.api2api.application.BusinessException.class);
     }
 
-    private com.api2api.domain.credential.model.ModelGroup groupWithChannels(Set<ProviderChannelId> ids) {
+    private com.api2api.domain.credential.model.ModelGroup groupBlocking(Set<ProviderChannelId> ids) {
         var group = com.api2api.domain.credential.model.ModelGroup.create(
                 com.api2api.domain.credential.model.ModelGroupId.of(10L), com.api2api.domain.user.model.UserAccountId.of(1L),
                 com.api2api.domain.credential.model.ModelGroupName.of("restricted"), com.api2api.domain.credential.model.ModelWhitelist.of(Set.of(MODEL)),
                 com.api2api.domain.credential.model.ModelDailyLimits.empty(), NOW);
-        group.changeAllowedChannels(ids, NOW);
+        group.changeBlockedChannels(ids, NOW);
         return group;
     }
 

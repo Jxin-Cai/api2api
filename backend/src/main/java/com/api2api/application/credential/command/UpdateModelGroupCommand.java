@@ -20,5 +20,5 @@ public final class UpdateModelGroupCommand {
     @NotNull private final ModelWhitelist modelWhitelist;
     @NotNull private final ModelDailyLimits modelDailyLimits;
     @Builder.Default
-    private final Set<ProviderChannelId> allowedChannelIds = Set.of();
+    private final Set<ProviderChannelId> blockedChannelIds = Set.of();
 }

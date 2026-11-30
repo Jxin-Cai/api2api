@@ -17,7 +17,7 @@ public class ModelGroupPO {
     private String name;
     private String modelWhitelist;
     private String modelDailyLimits;
-    private Set<Long> allowedChannelIds;
+    private Set<Long> blockedChannelIds;
     private Instant createdAt;
     private Instant updatedAt;
     private boolean deleted;

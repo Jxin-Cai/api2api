@@ -13,7 +13,8 @@ public class ModelGroupResponse {
     Long id;
     String name;
     List<String> modelWhitelist;
-    List<String> allowedChannelIds;
+    /** Channels excluded from this group. An empty list leaves every channel available. */
+    List<String> blockedChannelIds;
     /** Configured models currently supported by at least one enabled provider route. */
     List<String> effectiveModels;
     /** Per-model daily caps in weighted tokens. */

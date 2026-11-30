@@ -40,7 +40,7 @@ public class ModelGroupHttpConverter {
                 .modelGroupId(modelGroupId)
                 .name(ModelGroupName.of(request.getName()))
                 .modelWhitelist(toWhitelist(request.getModelWhitelist()))
-                .allowedChannelIds(request.getAllowedChannelIds().stream()
+                .blockedChannelIds(request.getBlockedChannelIds().stream()
                         .map(ProviderChannelId::of).collect(Collectors.toSet()))
                 .modelDailyLimits(toDailyLimits(request.getModelDailyLimits()))
                 .build();
@@ -53,7 +53,7 @@ public class ModelGroupHttpConverter {
                 .modelGroupId(modelGroupId)
                 .name(ModelGroupName.of(request.getName()))
                 .modelWhitelist(toWhitelist(request.getModelWhitelist()))
-                .allowedChannelIds(request.getAllowedChannelIds().stream()
+                .blockedChannelIds(request.getBlockedChannelIds().stream()
                         .map(ProviderChannelId::of).collect(Collectors.toSet()))
                 .modelDailyLimits(toDailyLimits(request.getModelDailyLimits()))
                 .build();
@@ -67,7 +67,7 @@ public class ModelGroupHttpConverter {
         return ModelGroupResponse.builder()
                 .id(group.getId().value())
                 .name(group.getName().getValue())
-                .allowedChannelIds(group.getAllowedChannelIds().stream()
+                .blockedChannelIds(group.getBlockedChannelIds().stream()
                         .map(id -> Long.toString(id.value())).sorted().toList())
                 .modelWhitelist(group.getModelWhitelist().getModels().stream().map(ModelName::getValue).sorted().toList())
                 .effectiveModels(view.effectiveModels().stream().map(ModelName::getValue).sorted().toList())

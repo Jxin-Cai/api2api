@@ -83,7 +83,6 @@ class ResponsesImageRoutingTest {
         group = com.api2api.domain.credential.model.ModelGroup.create(ModelGroupId.of(1L), UserAccountId.of(1L),
                 com.api2api.domain.credential.model.ModelGroupName.of("image-test"), ModelWhitelist.empty(),
                 com.api2api.domain.credential.model.ModelDailyLimits.empty(), NOW);
-        group.changeAllowedChannels(Set.of(ProviderChannelId.of(1L), ProviderChannelId.of(2L)), NOW);
         when(groups.findById(ModelGroupId.of(1L))).thenReturn(Optional.of(group));
         GatewayInvocationApplicationService gateway = new GatewayInvocationApplicationService(credentials,
                 quotas, new com.api2api.application.channel.ProviderModelAvailabilityService(channels, clock, groups), usage, channels, definitions,
@@ -210,7 +209,7 @@ class ResponsesImageRoutingTest {
     @Test
     void test_skips_higher_priority_channel_when_group_excludes_it() throws Exception {
         // Arrange
-        group.changeAllowedChannels(Set.of(ProviderChannelId.of(2L)), NOW);
+        group.changeBlockedChannels(Set.of(ProviderChannelId.of(1L)), NOW);
         // Act
         invoke(false);
         // Assert
@@ -220,9 +219,9 @@ class ResponsesImageRoutingTest {
     }
 
     @Test
-    void test_does_not_fail_over_outside_group_when_allowed_channel_fails() throws Exception {
+    void test_does_not_fail_over_to_blocked_channel_when_open_channel_fails() throws Exception {
         // Arrange
-        group.changeAllowedChannels(Set.of(ProviderChannelId.of(1L)), NOW);
+        group.changeBlockedChannels(Set.of(ProviderChannelId.of(2L)), NOW);
         when(upstream.forward(any(), anyString(), anyBoolean(), any()))
                 .thenReturn(ProviderGatewayResponse.of(ProtocolType.OPENAI_IMAGES, 503, Map.of(), "{}", false));
         // Act
@@ -232,9 +231,9 @@ class ResponsesImageRoutingTest {
     }
 
     @Test
-    void test_does_not_contact_provider_when_group_has_no_channels() throws Exception {
+    void test_does_not_contact_provider_when_group_blocks_every_channel() throws Exception {
         // Arrange
-        group.changeAllowedChannels(Set.of(), NOW);
+        group.changeBlockedChannels(Set.of(ProviderChannelId.of(1L), ProviderChannelId.of(2L)), NOW);
         // Act
         invoke(false, 503);
         // Assert
@@ -243,9 +242,9 @@ class ResponsesImageRoutingTest {
     }
 
     @Test
-    void test_stream_uses_only_allowed_channel_when_higher_priority_channel_is_excluded() throws Exception {
+    void test_stream_uses_only_open_channel_when_higher_priority_channel_is_blocked() throws Exception {
         // Arrange
-        group.changeAllowedChannels(Set.of(ProviderChannelId.of(2L)), NOW);
+        group.changeBlockedChannels(Set.of(ProviderChannelId.of(1L)), NOW);
         when(upstream.openStream(any(), anyString(), any())).thenReturn(ProviderStreamingResponse.of(
                 ProtocolType.OPENAI_IMAGES, 200, Map.of(), new ByteArrayInputStream("data: {}\n\n".getBytes(StandardCharsets.UTF_8))));
         // Act

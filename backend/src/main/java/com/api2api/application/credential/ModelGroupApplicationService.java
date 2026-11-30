@@ -72,8 +72,8 @@ public class ModelGroupApplicationService {
         assertNameAvailable(command.getName(), command.getModelGroupId());
         ModelGroup group = ModelGroup.create(command.getModelGroupId(), command.getOwnerUserId(),
                 command.getName(), command.getModelWhitelist(), ModelDailyLimits.empty(), now());
-        modelAvailabilityService.assertChannelsExist(command.getAllowedChannelIds());
-        group.changeAllowedChannels(command.getAllowedChannelIds(), now());
+        modelAvailabilityService.assertChannelsExist(command.getBlockedChannelIds());
+        group.changeBlockedChannels(command.getBlockedChannelIds(), now());
         modelGroupRepository.save(group);
         return group;
     }
@@ -84,8 +84,8 @@ public class ModelGroupApplicationService {
         ModelGroup group = loadGroup(command.getModelGroupId());
         assertNameAvailable(command.getName(), command.getModelGroupId());
         group.update(command.getName(), command.getModelWhitelist(), ModelDailyLimits.empty(), now());
-        modelAvailabilityService.assertChannelsExist(command.getAllowedChannelIds());
-        group.changeAllowedChannels(command.getAllowedChannelIds(), now());
+        modelAvailabilityService.assertChannelsExist(command.getBlockedChannelIds());
+        group.changeBlockedChannels(command.getBlockedChannelIds(), now());
         modelGroupRepository.save(group);
         return group;
     }

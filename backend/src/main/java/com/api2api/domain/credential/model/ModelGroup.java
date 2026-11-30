@@ -17,7 +17,7 @@ public final class ModelGroup {
     private ModelGroupName name;
     private ModelWhitelist modelWhitelist;
     private ModelDailyLimits modelDailyLimits;
-    private Set<ProviderChannelId> allowedChannelIds = Set.of();
+    private Set<ProviderChannelId> blockedChannelIds = Set.of();
     private final Instant createdAt;
     private Instant updatedAt;
 
@@ -61,19 +61,21 @@ public final class ModelGroup {
         this.updatedAt = now;
     }
 
-    /** An empty allowlist denies every channel, including newly created channels. */
-    public void changeAllowedChannels(Set<ProviderChannelId> channelIds, Instant now) {
-        Set<ProviderChannelId> next = Set.copyOf(Objects.requireNonNull(channelIds, "Allowed channels must not be null"));
+    /** An empty blocklist leaves every channel available, including channels created later. */
+    public void changeBlockedChannels(Set<ProviderChannelId> channelIds, Instant now) {
+        Set<ProviderChannelId> next = Set.copyOf(Objects.requireNonNull(channelIds, "Blocked channels must not be null"));
         Objects.requireNonNull(now, "Current time must not be null");
-        if (!allowedChannelIds.equals(next)) {
-            allowedChannelIds = next;
+        if (!blockedChannelIds.equals(next)) {
+            blockedChannelIds = next;
             updatedAt = now;
         }
     }
 
-    public Set<ProviderChannelId> getAllowedChannelIds() { return allowedChannelIds; }
+    public Set<ProviderChannelId> getBlockedChannelIds() { return blockedChannelIds; }
 
-    public boolean allowsChannel(ProviderChannelId channelId) { return allowedChannelIds.contains(channelId); }
+    public boolean allowsChannel(ProviderChannelId channelId) {
+        return !blockedChannelIds.contains(Objects.requireNonNull(channelId, "Channel id must not be null"));
+    }
 
     public void assertOwnedBy(UserAccountId userId) {
         if (!ownerUserId.equals(Objects.requireNonNull(userId, "User id must not be null"))) {

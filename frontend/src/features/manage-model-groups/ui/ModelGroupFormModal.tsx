@@ -11,7 +11,7 @@ interface Props {
   onClose: () => void;
   onSaved: (group: ModelGroupResponse) => void;
 }
-const EMPTY: SaveModelGroupRequest = { name: '', modelWhitelist: [], allowedChannelIds: [] };
+const EMPTY: SaveModelGroupRequest = { name: '', modelWhitelist: [], blockedChannelIds: [] };
 
 export function ModelGroupFormModal({ state, modelOptions, onClose, onSaved }: Props) {
   const { createMutation, updateMutation } = useModelGroupMutations();
@@ -27,7 +27,7 @@ export function ModelGroupFormModal({ state, modelOptions, onClose, onSaved }: P
     setForm(state.mode === 'create' ? EMPTY : {
       name: state.mode === 'copy' ? state.name : state.group.name,
       modelWhitelist: [...state.group.modelWhitelist],
-      allowedChannelIds: [...state.group.allowedChannelIds],
+      blockedChannelIds: [...state.group.blockedChannelIds],
     });
   }, [state, resetCreate, resetUpdate]);
   const mutation = state?.mode === 'edit' ? updateMutation : createMutation;
@@ -55,22 +55,21 @@ export function ModelGroupFormModal({ state, modelOptions, onClose, onSaved }: P
         <Form.Item label="允许的模型" htmlFor="model-group-models" extra="留空表示禁止调用所有模型。渠道暂不可用时，保留分组配置。">
           <Select id="model-group-models" mode="tags" value={form.modelWhitelist} options={modelOptions} onChange={(modelWhitelist: string[]) => setForm({ ...form, modelWhitelist })} placeholder="选择或输入模型名" disabled={mutation.isPending} />
         </Form.Item>
-        <Form.Item label="可用渠道" htmlFor="model-group-channels" extra="仅允许使用选中的渠道，未选中的渠道禁止使用。留空表示全部禁止；新建渠道需在此手动加入。">
+        <Form.Item label="不可用渠道" htmlFor="model-group-channels" extra="默认全部渠道可用，包括之后新建的渠道。这里选出的渠道不参与该分组的路由。">
           <Select id="model-group-channels" mode="multiple" allowClear showSearch optionFilterProp="label"
-            value={form.allowedChannelIds}
+            value={form.blockedChannelIds}
             options={[
               ...channels.channels.map(channel => ({ value: String(channel.id), label: `${channel.name}${channel.status === 'DISABLED' ? '（已停用）' : ''}` })),
-              ...form.allowedChannelIds.filter(id => !channels.channels.some(channel => String(channel.id) === id)).map(id => ({ value: id, label: `已删除渠道 · ${id}` })),
+              ...form.blockedChannelIds.filter(id => !channels.channels.some(channel => String(channel.id) === id)).map(id => ({ value: id, label: `已删除渠道 · ${id}` })),
             ]}
             loading={channels.isLoading} disabled={mutation.isPending || channels.isLoading || channels.isError}
-            onChange={(allowedChannelIds: string[]) => setForm({ ...form, allowedChannelIds })} placeholder="选择该分组可用的渠道" />
+            onChange={(blockedChannelIds: string[]) => setForm({ ...form, blockedChannelIds })} placeholder="选择要排除的渠道，留空表示全部可用" />
           {channels.isError ? <Alert type="error" showIcon message="渠道列表加载失败" action={<Button size="small" onClick={() => void channels.refetch()}>重试</Button>} /> : null}
           <Space style={{ marginTop: 8 }}>
-            <Button size="small" disabled={channels.isLoading || channels.isError || mutation.isPending} onClick={() => setForm({ ...form, allowedChannelIds: channels.channels.map(channel => String(channel.id)) })}>选择全部现有渠道</Button>
-            <Button size="small" disabled={mutation.isPending} onClick={() => setForm({ ...form, allowedChannelIds: [] })}>清空选择</Button>
+            <Button size="small" disabled={mutation.isPending || form.blockedChannelIds.length === 0} onClick={() => setForm({ ...form, blockedChannelIds: [] })}>清空排除</Button>
           </Space>
         </Form.Item>
-        {form.allowedChannelIds.length === 0 ? <Alert type="warning" showIcon message="尚未选择渠道：此分组下所有 Key 都将无法调用模型。" style={{ marginBottom: 16 }} /> : null}
+        {form.blockedChannelIds.length > 0 ? <Alert type="info" showIcon message={`已排除 ${form.blockedChannelIds.length} 个渠道，其余渠道和之后新建的渠道仍然可用。`} style={{ marginBottom: 16 }} /> : null}
         <Alert type="info" showIcon message={state?.mode === 'copy' ? '新分组不继承原分组的 Key 绑定和限流额度，请在后台“限流”页单独配置额度。' : '额度请在后台“限流”页配置。分组内所有 Key 共享分组额度。'} style={{ marginBottom: 16 }} />
         {mutation.isError ? <Alert type="error" showIcon message="保存失败" description={mutation.error.message} style={{ marginBottom: 16 }} /> : null}
         <Space style={{ width: '100%', justifyContent: 'flex-end' }}>

@@ -80,7 +80,7 @@ public class ModelGroupRepositoryImpl implements ModelGroupRepository {
                 .name(group.getName().getValue())
                 .modelWhitelist(ModelWhitelistTextCodec.encode(group.getModelWhitelist()))
                 .modelDailyLimits(ModelDailyLimitsTextCodec.encode(group.getModelDailyLimits()))
-                .allowedChannelIds(group.getAllowedChannelIds().stream().map(ProviderChannelId::value).collect(Collectors.toSet()))
+                .blockedChannelIds(group.getBlockedChannelIds().stream().map(ProviderChannelId::value).collect(Collectors.toSet()))
                 .createdAt(group.getCreatedAt())
                 .updatedAt(group.getUpdatedAt())
                 .deleted(false)
@@ -92,7 +92,7 @@ public class ModelGroupRepositoryImpl implements ModelGroupRepository {
                 ModelGroupName.of(po.getName()), ModelWhitelistTextCodec.decode(po.getModelWhitelist()),
                 ModelDailyLimitsTextCodec.decode(po.getModelDailyLimits()),
                 po.getCreatedAt(), po.getUpdatedAt());
-        group.changeAllowedChannels(po.getAllowedChannelIds().stream()
+        group.changeBlockedChannels(po.getBlockedChannelIds().stream()
                 .map(ProviderChannelId::of).collect(Collectors.toSet()), po.getUpdatedAt());
         return group;
     }

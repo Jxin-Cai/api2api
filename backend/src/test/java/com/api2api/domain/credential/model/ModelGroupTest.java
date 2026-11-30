@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.api2api.domain.channel.model.ProviderChannelId;
 import com.api2api.domain.user.model.UserAccountId;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -49,6 +50,23 @@ class ModelGroupTest {
         // Act / Assert
         assertThatCode(() -> group.assertDailyLimitAvailable(CLAUDE, new BigDecimal("999999")))
                 .doesNotThrowAnyException();
+    }
+
+    @Test
+    void test_allows_every_channel_until_one_is_blocked() {
+        // Arrange
+        ModelGroup group = groupWithLimits(Map.of());
+        ProviderChannelId blocked = ProviderChannelId.of(7L);
+
+        // Act
+        boolean before = group.allowsChannel(blocked);
+        group.changeBlockedChannels(Set.of(blocked), CREATED_AT.plusSeconds(30));
+
+        // Assert
+        assertThat(before).isTrue();
+        assertThat(group.allowsChannel(blocked)).isFalse();
+        assertThat(group.allowsChannel(ProviderChannelId.of(8L))).isTrue();
+        assertThat(group.getBlockedChannelIds()).containsExactly(blocked);
     }
 
     @Test
