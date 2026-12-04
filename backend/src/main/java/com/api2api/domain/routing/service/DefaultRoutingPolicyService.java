@@ -122,10 +122,8 @@ public class DefaultRoutingPolicyService implements RoutingPolicyService {
     }
 
     /**
-     * The channel's mapping for the request protocol is authoritative: a request must not be routed
-     * over another upstream protocol just because the model is also registered under it.
-     * Model-declared protocols are only used when the mapped protocol cannot serve the model,
-     * or when the request protocol has no mapping at all.
+     * Claude Messages requires an explicit channel entry. For eligible channels, the configured
+     * upstream takes precedence, with model-level fallback when it cannot serve the model.
      */
     private static Set<ProtocolType> candidateUpstreamProtocols(
             RoutingRequest request,
@@ -133,6 +131,9 @@ public class DefaultRoutingPolicyService implements RoutingPolicyService {
             List<ChannelModelSupport> modelSupports
     ) {
         Optional<ProtocolType> mappedProtocol = channel.upstreamProtocolFor(request.requestProtocol());
+        if (mappedProtocol.isEmpty() && request.requestProtocol() == ProtocolType.CLAUDE_MESSAGES) {
+            return Set.of();
+        }
         if (mappedProtocol.isPresent() && servesAnyModel(modelSupports, mappedProtocol.get())) {
             return Set.of(mappedProtocol.get());
         }

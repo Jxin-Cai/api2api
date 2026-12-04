@@ -247,25 +247,27 @@ class RoutingPolicyServiceTest {
     }
 
     @Test
-    void test_derivesUpstreamProtocolFromModelSupport_when_requestMappingMissing() {
+    void test_excludesChannel_when_messagesMappingMissing() {
+        // Arrange
         ProviderChannel channel = ProviderChannel.rehydrate(
                 ProviderChannelId.of(1L),
-                ProviderChannelName.of("OpenAI responses channel"),
+                ProviderChannelName.of("MiniMax Responses channel"),
                 ProviderHost.of("https://api.example.com"),
                 ProviderKeyRef.of("sk-test"),
                 ProviderModelsPath.DEFAULT,
                 10,
                 Set.of(ChannelProtocolMapping.of(ProtocolType.OPENAI_RESPONSES, ProtocolType.OPENAI_RESPONSES)),
-                List.of(model(1L, "gpt5.5", "gpt-5.5", ProtocolType.OPENAI_RESPONSES, 1, true)),
+                List.of(model(1L, "MiniMax-M4", "MiniMax-M4", ProtocolType.OPENAI_RESPONSES, 1, false)),
                 ProviderChannelStatus.ENABLED,
                 NOW,
                 NOW
         );
 
+        // Act
         RoutePlan plan = service.buildRoutePlan(
                 RoutingRequest.of(
                         ProtocolType.CLAUDE_MESSAGES,
-                        ModelName.of("gpt5.5"),
+                        ModelName.of("MiniMax-M4"),
                         ConversionRequirement.of(false, false, false)
                 ),
                 List.of(channel),
@@ -273,11 +275,8 @@ class RoutingPolicyServiceTest {
                 NOW
         );
 
-        assertThat(plan.candidates()).singleElement().satisfies(candidate -> {
-            assertThat(candidate.clientProtocol()).isEqualTo(ProtocolType.CLAUDE_MESSAGES);
-            assertThat(candidate.upstreamProtocol()).isEqualTo(ProtocolType.OPENAI_RESPONSES);
-            assertThat(candidate.upstreamModel().value()).isEqualTo("gpt-5.5");
-        });
+        // Assert
+        assertThat(plan.candidates()).isEmpty();
     }
 
     @Test
@@ -326,7 +325,7 @@ class RoutingPolicyServiceTest {
     }
 
     @Test
-    void test_doesNotDeriveCandidate_when_conversionCapabilityDoesNotSatisfyRequirement() {
+    void test_excludesChannel_when_conversionCapabilityDoesNotSatisfyRequirement() {
         ProviderChannel channel = ProviderChannel.rehydrate(
                 ProviderChannelId.of(1L),
                 ProviderChannelName.of("OpenAI responses channel"),
@@ -334,7 +333,7 @@ class RoutingPolicyServiceTest {
                 ProviderKeyRef.of("sk-test"),
                 ProviderModelsPath.DEFAULT,
                 10,
-                Set.of(ChannelProtocolMapping.of(ProtocolType.OPENAI_RESPONSES, ProtocolType.OPENAI_RESPONSES)),
+                Set.of(ChannelProtocolMapping.of(ProtocolType.CLAUDE_MESSAGES, ProtocolType.OPENAI_RESPONSES)),
                 List.of(model(1L, "gpt5.5", "gpt-5.5", ProtocolType.OPENAI_RESPONSES, 1, true)),
                 ProviderChannelStatus.ENABLED,
                 NOW,
@@ -356,7 +355,7 @@ class RoutingPolicyServiceTest {
     }
 
     @Test
-    void test_doesNotDeriveCandidate_when_conversionDefinitionMissing() {
+    void test_excludesChannel_when_conversionDefinitionMissing() {
         ProviderChannel channel = ProviderChannel.rehydrate(
                 ProviderChannelId.of(1L),
                 ProviderChannelName.of("OpenAI responses channel"),
@@ -364,7 +363,7 @@ class RoutingPolicyServiceTest {
                 ProviderKeyRef.of("sk-test"),
                 ProviderModelsPath.DEFAULT,
                 10,
-                Set.of(ChannelProtocolMapping.of(ProtocolType.OPENAI_RESPONSES, ProtocolType.OPENAI_RESPONSES)),
+                Set.of(ChannelProtocolMapping.of(ProtocolType.CLAUDE_MESSAGES, ProtocolType.OPENAI_RESPONSES)),
                 List.of(model(1L, "gpt5.5", "gpt-5.5", ProtocolType.OPENAI_RESPONSES, 1, true)),
                 ProviderChannelStatus.ENABLED,
                 NOW,
