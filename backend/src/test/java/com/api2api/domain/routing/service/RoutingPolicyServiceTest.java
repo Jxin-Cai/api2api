@@ -280,6 +280,36 @@ class RoutingPolicyServiceTest {
     }
 
     @Test
+    void test_excludesChannel_when_responsesMappingMissing_evenIfModelSupportsClaudeUpstream() {
+        ProviderChannel channel = ProviderChannel.rehydrate(
+                ProviderChannelId.of(1L),
+                ProviderChannelName.of("Claude-only channel"),
+                ProviderHost.of("https://api.example.com"),
+                ProviderKeyRef.of("sk-test"),
+                ProviderModelsPath.DEFAULT,
+                10,
+                Set.of(ChannelProtocolMapping.of(ProtocolType.CLAUDE_MESSAGES, ProtocolType.CLAUDE_MESSAGES)),
+                List.of(model(1L, "glm-5.4", "glm-5.4", ProtocolType.CLAUDE_MESSAGES, 1, false)),
+                ProviderChannelStatus.ENABLED,
+                NOW,
+                NOW
+        );
+
+        RoutePlan plan = service.buildRoutePlan(
+                RoutingRequest.of(
+                        ProtocolType.OPENAI_RESPONSES,
+                        ModelName.of("glm-5.4"),
+                        ConversionRequirement.of(false, false, false)
+                ),
+                List.of(channel),
+                List.of(definition(1L, ProtocolType.OPENAI_RESPONSES, ProtocolType.CLAUDE_MESSAGES)),
+                NOW
+        );
+
+        assertThat(plan.candidates()).isEmpty();
+    }
+
+    @Test
     void test_selectsChatCompletionsCandidate_when_claudeStreamingRequiresFullChatBridge() {
         ProviderChannel channel = ProviderChannel.rehydrate(
                 ProviderChannelId.of(1L),

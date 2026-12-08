@@ -122,8 +122,9 @@ public class DefaultRoutingPolicyService implements RoutingPolicyService {
     }
 
     /**
-     * Claude Messages requires an explicit channel entry. For eligible channels, the configured
-     * upstream takes precedence, with model-level fallback when it cannot serve the model.
+     * A channel can only receive requests for an explicitly configured entry protocol. Once that
+     * entry is allowed, the configured upstream takes precedence, with model-level fallback when
+     * it cannot serve the model.
      */
     private static Set<ProtocolType> candidateUpstreamProtocols(
             RoutingRequest request,
@@ -131,7 +132,7 @@ public class DefaultRoutingPolicyService implements RoutingPolicyService {
             List<ChannelModelSupport> modelSupports
     ) {
         Optional<ProtocolType> mappedProtocol = channel.upstreamProtocolFor(request.requestProtocol());
-        if (mappedProtocol.isEmpty() && request.requestProtocol() == ProtocolType.CLAUDE_MESSAGES) {
+        if (mappedProtocol.isEmpty()) {
             return Set.of();
         }
         if (mappedProtocol.isPresent() && servesAnyModel(modelSupports, mappedProtocol.get())) {
