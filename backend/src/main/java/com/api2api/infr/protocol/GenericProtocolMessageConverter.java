@@ -781,12 +781,15 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         }
         JsonNode optimizedMessages = ClaudeConversationContextOptimizer.optimize(
                 source.get("messages"), source.get("context_management"));
+        ClaudeToolChanges changes = new ClaudeToolChanges((ObjectNode) source, optimizedMessages);
+        source = changes.effectiveRequest();
         ArrayNode mappedTools = claudeToolsToResponses(
                 source.get("tools"), source.get("mcp_servers"), source.get("container"), model);
         Map<String, JsonNode> functions = ClaudeDeferredToolBridge.indexFunctions(mappedTools);
         ArrayNode input = claudeSystemToResponsesInput(source.get("system"), model);
-        input.addAll(claudeMessagesToResponsesInput(optimizedMessages, model, functions));
-        applyTopLevelCacheControl(input, source.get("cache_control"), model);
+        input.addAll(claudeMessagesToResponsesInput(optimizedMessages, model, functions, changes));
+        changes.finishReplay(input, mappedTools, functions);
+        applyToolChangeCacheControl(input, source.get("cache_control"), model, changes);
         boolean explicitRequestCache = source.hasNonNull("cache_control") && supportsExplicitResponsesCache(model);
         if (explicitRequestCache || !supportsResponsesToolSearch(model)
                 || !ClaudeClientToolSearchBridge.apply(mappedTools, input, source, optimizedMessages, functions)) {
@@ -897,13 +900,30 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         return input;
     }
 
-    private ArrayNode claudeMidConversationSystemToResponsesInput(JsonNode block, String model) {
-        ArrayNode input = claudeSystemToResponsesInput(block.get("content"), model);
-        applyTopLevelCacheControl(input, block.get("cache_control"), model);
+    private ArrayNode claudeMidConversationSystemToResponsesInput(JsonNode block, String model,
+                                                                  Map<String, JsonNode> functions, ClaudeToolChanges changes) {
+        JsonNode content = block.get("content");
+        ArrayNode input = json.arrayNode();
+        if (content != null && content.isArray()) {
+            ArrayNode text = json.arrayNode();
+            for (JsonNode part : content) {
+                if ("tool_addition".equals(part.path("type").asText()) || "tool_reference".equals(part.path("type").asText())) {
+                    flushResponsesMessage(input, "developer", text, null);
+                    changes.appendAddition(part, functions, input);
+                } else if ("text".equals(part.path("type").asText())) {
+                    addClaudeTextPart(text, part.path("text").asText(), "input_text", part, model);
+                }
+            }
+            flushResponsesMessage(input, "developer", text, null);
+        } else {
+            input = claudeSystemToResponsesInput(content, model);
+        }
+        applyToolChangeCacheControl(input, block.get("cache_control"), model, changes);
         return input;
     }
 
-    private ArrayNode claudeMessagesToResponsesInput(JsonNode messages, String model, Map<String, JsonNode> functions) {
+    private ArrayNode claudeMessagesToResponsesInput(JsonNode messages, String model,
+                                                    Map<String, JsonNode> functions, ClaudeToolChanges changes) {
         ArrayNode input = json.arrayNode();
         if (messages == null || !messages.isArray()) {
             return input;
@@ -961,11 +981,22 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
                                     + block.path("type").asText(""));
                     case "thinking", "redacted_thinking" -> convertThinkingBlockToResponses(
                             block, input, role, messageContent, assistantPhase);
-                    case "compaction" -> convertCompactionBlockToResponses(
-                            block, input, role, messageContent, assistantPhase);
+                    case "compaction" -> {
+                        convertCompactionBlockToResponses(block, input, role, messageContent, assistantPhase);
+                        for (JsonNode change : block.path("tool_changes")) {
+                            changes.appendAddition(change, functions, input);
+                        }
+                    }
+                    case "tool_addition", "tool_reference" -> {
+                        flushResponsesMessage(input, role, messageContent, assistantPhase);
+                        changes.appendAddition(block, functions, input);
+                    }
+                    case "tool_removal" -> {
+                        // Already reflected in the effective tool inventory for this request.
+                    }
                     case "mid_conv_system" -> {
                         flushResponsesMessage(input, role, messageContent, assistantPhase);
-                        input.addAll(claudeMidConversationSystemToResponsesInput(block, model));
+                        input.addAll(claudeMidConversationSystemToResponsesInput(block, model, functions, changes));
                     }
                     case "fallback" -> {
                         // Claude fallback replay blocks are not rendered into the prompt.
@@ -1187,6 +1218,15 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         ObjectNode breakpoint = json.objectNode();
         breakpoint.put("mode", "explicit");
         target.set("prompt_cache_breakpoint", breakpoint);
+    }
+
+    private void applyToolChangeCacheControl(ArrayNode input, JsonNode cacheControl, String model, ClaudeToolChanges changes) {
+        if (cacheControl != null && !cacheControl.isNull() && changes.hasChanges() && lastResponsesCacheablePart(input) == null) {
+            // Responses has no cache-breakpoint field on a tool declaration.
+            validateClaudeCacheControl(cacheControl);
+            return;
+        }
+        applyTopLevelCacheControl(input, cacheControl, model);
     }
 
     private void applyTopLevelCacheControl(ArrayNode input, JsonNode cacheControl, String model) {

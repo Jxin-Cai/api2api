@@ -18,6 +18,22 @@ class ProtocolContractRegistryTest {
     private final ProtocolContractRegistry registry = new ProtocolContractRegistry(new ObjectMapper());
 
     @Test
+    void test_requiresToolCapableRoute_when_onlyInlineToolIsPresent() {
+        // Arrange
+        String body = """
+                {"model":"claude-sonnet-5","max_tokens":32,"messages":[{"role":"system","content":[
+                 {"type":"tool_addition","tool":{"type":"tool_definition","definition":{
+                 "name":"report","input_schema":{"type":"object"}}}}]}]}
+                """;
+
+        // Act
+        ParsedGatewayRequest request = registry.parseRequest(ProtocolType.CLAUDE_MESSAGES, body);
+
+        // Assert
+        assertTrue(request.toolCallingRequired());
+    }
+
+    @Test
     void test_acceptsDefaultFallbackAndThread_when_currentMessagesRequestIsParsed() throws Exception {
         // Arrange
         String body = """

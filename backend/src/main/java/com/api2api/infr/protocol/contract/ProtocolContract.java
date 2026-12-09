@@ -17,7 +17,7 @@ import java.util.Set;
 public final class ProtocolContract {
 
     private static final Set<String> TOOL_CONTENT_TYPES = Set.of(
-            "tool_use", "tool_result", "server_tool_use", "mcp_tool_use", "mcp_tool_result",
+            "tool_addition", "tool_removal", "tool_reference", "tool_use", "tool_result", "server_tool_use", "mcp_tool_use", "mcp_tool_result",
             "web_search_tool_result", "web_fetch_tool_result", "code_execution_tool_result",
             "bash_code_execution_tool_result", "text_editor_code_execution_tool_result", "tool_search_tool_result"
     );
@@ -168,7 +168,9 @@ public final class ProtocolContract {
             }
             for (JsonNode block : content) {
                 String type = block.path("type").asText("");
-                toolCalling |= TOOL_CONTENT_TYPES.contains(type);
+                toolCalling |= TOOL_CONTENT_TYPES.contains(type)
+                        || ("compaction".equals(type) && !block.path("tool_changes").isEmpty())
+                        || ("mid_conv_system".equals(type) && containsToolChange(block.path("content")));
                 reasoning |= REASONING_CONTENT_TYPES.contains(type);
                 if (toolCalling && reasoning) {
                     return ContentSignals.BOTH;
@@ -176,6 +178,14 @@ public final class ProtocolContract {
             }
         }
         return new ContentSignals(toolCalling, reasoning);
+    }
+
+    private static boolean containsToolChange(JsonNode blocks) {
+        for (JsonNode block : blocks) {
+            String type = block.path("type").asText();
+            if ("tool_addition".equals(type) || "tool_removal".equals(type) || "tool_reference".equals(type)) return true;
+        }
+        return false;
     }
 
     private void verifyEveryMetadataFieldIsExecutable() {
