@@ -53,7 +53,7 @@ final class ConverterFieldMappingDescriptions {
                 mapping("content[].is_error", "function_call_output.output", "失败结果添加明确的文本标记；保留多模态正文，不设置未完成 status", MappingLossiness.PARTIAL, "TOOL", "TRANSFORM"),
                 mapping("tool_result.content[].type=search_result", "function_call_output.output[].input_text", "保留检索正文、标题和来源；不伪造结构化引用", MappingLossiness.PARTIAL, "TOOL", "RESHAPE"),
                 mapping("tool_result.content[].type=browser_state", "function_call_output.output[].input_text", "浏览器 tabs 与 state_changes 序列化为模型可见文本", MappingLossiness.PARTIAL, "TOOL", "RESHAPE"),
-                mapping("tool_result.content[].type=tool_reference", "tools[].defer_loading", "成功发现或历史已调用的函数立即加载，保留原名称与 schema", MappingLossiness.PARTIAL, "TOOL", "TRANSFORM"),
+                mapping("tool_result.content[].type=tool_reference", "tool_search_output.tools / tools[].defer_loading", "客户端 ToolSearch 按调用 ID 回放实际函数定义，兼容路径在顶层加载已发现函数", MappingLossiness.PARTIAL, "TOOL", "TRANSFORM"),
                 mapping("content[].type=thinking", "reasoning item (encrypted)", "推理块转为加密 reasoning 项", MappingLossiness.NONE, "REASONING", "RESHAPE"),
                 mapping("content[].thinking", "reasoning.summary", "可读推理文本映射为摘要", MappingLossiness.NONE, "REASONING", "RESHAPE"),
                 mapping("content[].signature", "reasoning.encrypted_content", "不透明签名映射为加密内容以便跨轮回放", MappingLossiness.NONE, "REASONING", "RESHAPE"),

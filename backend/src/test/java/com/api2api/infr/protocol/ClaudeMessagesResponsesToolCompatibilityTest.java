@@ -245,6 +245,193 @@ class ClaudeMessagesResponsesToolCompatibilityTest {
     }
 
     @Test
+    void test_replaysDiscoveredSchemaAndReportCall_when_clientSearchCompletes() throws Exception {
+        // Arrange
+        ObjectNode request = clientSearchRequest();
+        JsonNode initial = convertRequest(request);
+        ObjectNode upstreamSearch = searchResponse("client");
+        JsonNode searchTurn = convertResponse(upstreamSearch);
+        ArrayNode messages = (ArrayNode) request.get("messages");
+        messages.addObject().put("role", "assistant").set("content", searchTurn.get("content"));
+        messages.addObject().put("role", "user").putArray("content").addObject()
+                .put("type", "tool_result").put("tool_use_id", "search_1").set("content", mapper.readTree("""
+                        [{"type":"tool_reference","tool_name":"SendMessage"},{"type":"tool_reference","name":"SendMessage"}]
+                        """));
+
+        // Act
+        JsonNode replay = convertRequest(request);
+        JsonNode report = convertResponse(responseWithCall("SendMessage", "{\"text\":\"done\"}"));
+        messages.addObject().put("role", "assistant").set("content", report.get("content"));
+        messages.addObject().put("role", "user").putArray("content").addObject()
+                .put("type", "tool_result").put("tool_use_id", "call_1").put("content", "delivered");
+        JsonNode afterReport = convertRequest(request);
+
+        // Assert
+        assertThat(initial.path("tools")).hasSize(1);
+        assertThat(initial.at("/tools/0/type").asText()).isEqualTo("tool_search");
+        assertThat(initial.at("/tools/0/execution").asText()).isEqualTo("client");
+        assertThat(initial.at("/tools/0/parameters")).isEqualTo(request.at("/tools/0/input_schema"));
+        assertThat(searchTurn.path("stop_reason").asText()).isEqualTo("tool_use");
+        assertThat(searchTurn.at("/content/0/name").asText()).isEqualTo("ToolSearch");
+        assertThat(replay.at("/input/1")).isEqualTo(upstreamSearch.at("/output/0"));
+        JsonNode result = replay.at("/input/2");
+        assertThat(result.path("type").asText()).isEqualTo("tool_search_output");
+        assertThat(result.path("call_id").asText()).isEqualTo("search_1");
+        assertThat(result.path("tools")).hasSize(1);
+        assertThat(result.at("/tools/0/type").asText()).isEqualTo("function");
+        assertThat(result.at("/tools/0/name").asText()).isEqualTo("SendMessage");
+        assertThat(result.at("/tools/0/description").asText()).isEqualTo("Report to the caller");
+        assertThat(result.at("/tools/0/parameters")).isEqualTo(request.at("/tools/1/input_schema"));
+        assertThat(afterReport.path("tools")).isEqualTo(initial.path("tools"));
+        assertThat(afterReport.at("/input/2")).isEqualTo(result);
+        assertThat(afterReport.at("/input/3/name").asText()).isEqualTo("SendMessage");
+        assertThat(afterReport.at("/input/4/output").asText()).isEqualTo("delivered");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void test_deliversOneExecutableSearch_when_streamEndsWithNativeCall(boolean itemDone) throws Exception {
+        // Arrange
+        ObjectNode upstream = searchResponse("client");
+        String wire = sse(mapper.createObjectNode().put("type", "response.output_item.added")
+                .put("output_index", 0).set("item", upstream.at("/output/0")));
+        if (itemDone) {
+            wire += sse(mapper.createObjectNode().put("type", "response.output_item.done")
+                    .put("output_index", 0).set("item", upstream.at("/output/0")));
+        }
+        wire += sse(mapper.createObjectNode().put("type", "response.completed").set("response", upstream));
+        ByteArrayOutputStream downstream = new ByteArrayOutputStream();
+
+        // Act
+        new UnifiedStreamingConversionAdapter(mapper).transform(GatewayStreamingConversionContext.of(
+                ProtocolType.OPENAI_RESPONSES, ProtocolType.CLAUDE_MESSAGES,
+                ModelName.of("claude-client"), ProviderChannelId.of(1L), ModelName.of("gpt-6.2-sol")),
+                new ByteArrayInputStream(wire.getBytes(StandardCharsets.UTF_8)), downstream);
+
+        // Assert
+        List<JsonNode> events = dataEvents(downstream.toString(StandardCharsets.UTF_8));
+        assertThat(events).filteredOn(e -> e.path("type").asText().equals("content_block_start")).singleElement()
+                .satisfies(e -> {
+                    assertThat(e.at("/content_block/name").asText()).isEqualTo("ToolSearch");
+                    assertThat(e.at("/content_block/id").asText()).isEqualTo("search_1");
+                });
+        assertThat(events).filteredOn(e -> e.has("delta") && e.path("delta").has("partial_json")).singleElement()
+                .satisfies(e -> assertThat(mapper.readTree(e.at("/delta/partial_json").asText()))
+                        .isEqualTo(upstream.at("/output/0/arguments")));
+        assertThat(events).anySatisfy(e -> assertThat(e.at("/delta/stop_reason").asText()).isEqualTo("tool_use"));
+    }
+
+    @Test
+    void test_keepsParallelSearchResultsPaired_when_oneContainsMixedContent() throws Exception {
+        // Arrange
+        ObjectNode request = clientSearchRequest();
+        request.set("messages", mapper.readTree("""
+                [{"role":"assistant","content":[
+                    {"type":"tool_use","id":"a","name":"ToolSearch","input":{"query":"other"}},
+                    {"type":"tool_use","id":"b","name":"ToolSearch","input":{"query":"report"}}]},
+                 {"role":"user","content":[
+                    {"type":"tool_result","tool_use_id":"b","content":[{"type":"tool_reference","tool_name":"SendMessage"}]},
+                    {"type":"tool_result","tool_use_id":"a","content":[{"type":"text","text":"One match"},
+                        {"type":"tool_reference","tool_name":"Other"}]}]}]
+                """));
+
+        // Act
+        JsonNode mapped = convertRequest(request);
+
+        // Assert
+        assertThat(mapped.at("/input/1/type").asText()).isEqualTo("tool_search_call");
+        assertThat(mapped.at("/input/2/call_id").asText()).isEqualTo("b");
+        assertThat(mapped.at("/input/2/tools/0/name").asText()).isEqualTo("SendMessage");
+        assertThat(mapped.at("/input/0/type").asText()).isEqualTo("function_call");
+        assertThat(mapped.at("/input/3/call_id").asText()).isEqualTo("a");
+        assertThat(mapped.at("/input/3/output/0/text").asText()).isEqualTo("One match");
+        assertThat(mapped.at("/input/3/output/1/text").asText()).contains("Loaded function: Other");
+        assertThat(mapped.at("/tools/1/name").asText()).isEqualTo("Other");
+        assertThat(mapped.at("/tools/1/defer_loading").isMissingNode()).isTrue();
+    }
+
+    @Test
+    void test_doesNotClaimSchemaLoaded_when_searchFailsOrToolHasDisappeared() throws Exception {
+        // Arrange
+        ObjectNode request = clientSearchRequest();
+        request.set("messages", mapper.readTree("""
+                [{"role":"assistant","content":[
+                    {"type":"tool_use","id":"err","name":"ToolSearch","input":{"query":"report"}},
+                    {"type":"tool_use","id":"missing","name":"ToolSearch","input":{"query":"retired"}}]},
+                 {"role":"user","content":[
+                    {"type":"tool_result","tool_use_id":"err","is_error":true,
+                     "content":[{"type":"tool_reference","tool_name":"SendMessage"}]},
+                    {"type":"tool_result","tool_use_id":"missing",
+                     "content":[{"type":"tool_reference","tool_name":"Retired"}]}]}]
+                """));
+
+        // Act
+        JsonNode mapped = convertRequest(request);
+
+        // Assert
+        assertThat(mapped.path("tools")).hasSize(1);
+        assertThat(mapped.at("/input/2/output/0/text").asText()).isEqualTo("[Tool execution failed]");
+        assertThat(mapped.at("/input/2/output/1/text").asText()).isEqualTo("[tool_reference: SendMessage]");
+        assertThat(mapped.at("/input/3/output/0/text").asText()).isEqualTo("[tool_reference: Retired]");
+        assertThat(mapped.path("input")).noneSatisfy(i -> assertThat(i.path("type").asText()).isEqualTo("tool_search_output"));
+    }
+
+    @Test
+    void test_keepsDiscoveredDefinitionCallable_when_contextEditingClearsSearchResult() throws Exception {
+        // Arrange
+        ObjectNode request = clientSearchRequest();
+        request.set("messages", mapper.readTree("""
+                [{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"ToolSearch","input":{"query":"report"}}]},
+                 {"role":"user","content":[{"type":"tool_result","tool_use_id":"a",
+                   "content":[{"type":"tool_reference","tool_name":"SendMessage"}]}]}]
+                """));
+        request.set("context_management", mapper.readTree("""
+                {"edits":[{"type":"clear_tool_uses_20250919","trigger":{"type":"tool_uses","value":0},
+                           "keep":{"type":"tool_uses","value":0}}]}
+                """));
+
+        // Act
+        JsonNode mapped = convertRequest(request);
+
+        // Assert
+        assertThat(mapped.at("/input/1/output").asText()).contains("cleared");
+        assertThat(mapped.path("tools")).hasSize(2);
+        assertThat(mapped.at("/tools/1/name").asText()).isEqualTo("SendMessage");
+        assertThat(mapped.at("/tools/1/parameters")).isEqualTo(request.at("/tools/1/input_schema"));
+        assertThat(mapped.at("/tools/1/defer_loading").isMissingNode()).isTrue();
+    }
+
+    @Test
+    void test_keepsHostedSearchInternal_when_responsesExecutedTheSearch() throws Exception {
+        // Arrange
+        ObjectNode upstream = searchResponse("server");
+
+        // Act
+        JsonNode claude = convertResponse(upstream);
+
+        // Assert
+        assertThat(claude.at("/content/0/type").asText()).isEqualTo("thinking");
+        assertThat(claude.path("stop_reason").asText()).isEqualTo("pause_turn");
+    }
+
+    private ObjectNode clientSearchRequest() throws Exception {
+        return requestWithTools("gpt-6.2-sol", """
+                [{"name":"ToolSearch","input_schema":{"type":"object","properties":{"query":{"type":"string"}}}},
+                 {"name":"SendMessage","description":"Report to the caller","defer_loading":true,
+                  "input_schema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}},
+                 {"name":"Other","defer_loading":true,"input_schema":{"type":"object"}}]
+                """);
+    }
+
+    private ObjectNode searchResponse(String execution) {
+        ObjectNode upstream = mapper.createObjectNode().put("id", "resp_search").put("status", "completed");
+        upstream.putArray("output").addObject().put("type", "tool_search_call").put("call_id", "search_1")
+                .put("execution", execution).put("status", "completed").putObject("arguments")
+                .put("query", "select:SendMessage");
+        return upstream;
+    }
+
+    @Test
     void test_doesNotLoadFailedDiscovery_when_toolReferenceIsInErrorResult() throws Exception {
         // Arrange
         ObjectNode request = requestWithResult("""

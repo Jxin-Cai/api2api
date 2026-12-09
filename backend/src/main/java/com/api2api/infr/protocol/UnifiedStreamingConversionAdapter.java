@@ -523,6 +523,10 @@ public class UnifiedStreamingConversionAdapter implements GatewayStreamingConver
         markResponsesOutputItem(item, outputIndex, state);
         state.completedOutputIndexes.add(outputIndex);
         try {
+            if (ClaudeClientToolSearchBridge.isClientSearchCall(item)) {
+                item = ClaudeClientToolSearchBridge.asFunctionCall(item);
+                itemType = "function_call";
+            }
             if (ResponsesToolCallBridge.isToolCall(itemType)) {
                 rememberResponsesToolCall(outputIndex, item, state);
                 ensureClaudeBlockStarted(

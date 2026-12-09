@@ -4,7 +4,9 @@ import com.api2api.domain.protocol.model.ProtocolConversionException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 /** Makes client-discovered tools available even though Responses has no tool_reference content block. */
@@ -28,7 +30,7 @@ final class ClaudeDeferredToolBridge {
                             && !block.path("is_error").asBoolean(false)) {
                         for (JsonNode part : block.path("content")) {
                             if ("tool_reference".equals(part.path("type").asText())) {
-                                referenced.add(part.path("tool_name").asText());
+                                referenced.add(referenceName(part));
                             }
                         }
                     }
@@ -48,6 +50,21 @@ final class ClaudeDeferredToolBridge {
                 eagerlyLoadTools((ArrayNode) tool.path("tools"));
             }
         }
+    }
+
+    static Map<String, JsonNode> indexFunctions(ArrayNode tools) {
+        Map<String, JsonNode> functions = new HashMap<>();
+        for (JsonNode tool : tools) {
+            if ("function".equals(tool.path("type").asText())) {
+                functions.put(tool.path("name").asText(), tool);
+            }
+        }
+        return functions;
+    }
+
+    static String referenceName(JsonNode part) {
+        String name = part.path("tool_name").asText("").trim();
+        return name.isEmpty() ? part.path("name").asText("").trim() : name;
     }
 
     static void eagerlyLoadTools(ArrayNode tools) {

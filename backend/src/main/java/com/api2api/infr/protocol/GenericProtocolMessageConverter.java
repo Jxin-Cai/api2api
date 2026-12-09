@@ -781,18 +781,18 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         }
         JsonNode optimizedMessages = ClaudeConversationContextOptimizer.optimize(
                 source.get("messages"), source.get("context_management"));
-        ArrayNode input = json.arrayNode();
-        input.addAll(claudeSystemToResponsesInput(source.get("system"), model));
-        input.addAll(claudeMessagesToResponsesInput(optimizedMessages, model));
-        applyTopLevelCacheControl(input, source.get("cache_control"), model);
-        target.set("input", input);
         ArrayNode mappedTools = claudeToolsToResponses(
-                source.get("tools"),
-                source.get("mcp_servers"),
-                source.get("container"),
-                model
-        );
-        ClaudeDeferredToolBridge.activateReferencedTools(mappedTools, optimizedMessages, source.get("tool_choice"));
+                source.get("tools"), source.get("mcp_servers"), source.get("container"), model);
+        Map<String, JsonNode> functions = ClaudeDeferredToolBridge.indexFunctions(mappedTools);
+        ArrayNode input = claudeSystemToResponsesInput(source.get("system"), model);
+        input.addAll(claudeMessagesToResponsesInput(optimizedMessages, model, functions));
+        applyTopLevelCacheControl(input, source.get("cache_control"), model);
+        boolean explicitRequestCache = source.hasNonNull("cache_control") && supportsExplicitResponsesCache(model);
+        if (explicitRequestCache || !supportsResponsesToolSearch(model)
+                || !ClaudeClientToolSearchBridge.apply(mappedTools, input, source, optimizedMessages, functions)) {
+            ClaudeDeferredToolBridge.activateReferencedTools(mappedTools, source.get("messages"), source.get("tool_choice"));
+        }
+        target.set("input", input);
         if (!mappedTools.isEmpty()) {
             target.set("tools", mappedTools);
         }
@@ -903,7 +903,7 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         return input;
     }
 
-    private ArrayNode claudeMessagesToResponsesInput(JsonNode messages, String model) {
+    private ArrayNode claudeMessagesToResponsesInput(JsonNode messages, String model, Map<String, JsonNode> functions) {
         ArrayNode input = json.arrayNode();
         if (messages == null || !messages.isArray()) {
             return input;
@@ -953,7 +953,7 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
                     case "tool_use", "server_tool_use" -> convertToolUseBlockToResponses(
                             block, input, role, messageContent, assistantPhase);
                     case "tool_result", "code_execution_tool_result" -> convertToolResultBlockToResponses(
-                            block, input, role, messageContent, assistantPhase, toolCallers, model);
+                            block, input, role, messageContent, assistantPhase, toolCallers, functions, model);
                     case "mcp_tool_use", "mcp_tool_result", "web_search_tool_result",
                          "web_fetch_tool_result", "bash_code_execution_tool_result",
                          "text_editor_code_execution_tool_result", "tool_search_tool_result" ->
@@ -1019,7 +1019,8 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
 
     private void convertToolResultBlockToResponses(JsonNode block, ArrayNode input,
                                                    String role, ArrayNode messageContent, String assistantPhase,
-                                                   Map<String, JsonNode> toolCallers, String model) {
+                                                   Map<String, JsonNode> toolCallers, Map<String, JsonNode> functions,
+                                                   String model) {
         String blockType = block.path("type").asText("");
         if ("code_execution_tool_result".equals(blockType)) {
             if (!ResponsesProgrammaticToolBridge.isSyntheticProgramToolId(
@@ -1029,7 +1030,7 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
             }
         } else {
             flushResponsesMessage(input, role, messageContent, assistantPhase);
-            input.add(claudeToolResultToResponses(block, toolCallers, model));
+            input.add(claudeToolResultToResponses(block, toolCallers, functions, model));
         }
     }
 
@@ -1365,6 +1366,7 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
     private ObjectNode claudeToolResultToResponses(
             JsonNode block,
             Map<String, JsonNode> toolCallers,
+            Map<String, JsonNode> functions,
             String model
     ) {
         ObjectNode result = json.objectNode();
@@ -1378,7 +1380,8 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         ObjectNode caller = ResponsesProgrammaticToolBridge.toResponsesCaller(
                 json.objectMapper(), toolCallers.get(toolUseId));
         JsonNode output = caller == null
-                ? claudeToolResultOutputToResponses(block.get("content"), model)
+                ? claudeToolResultOutputToResponses(block.get("content"), model,
+                        block.path("is_error").asBoolean(false) ? Map.of() : functions)
                 : claudeProgrammaticToolResultToResponses(block.get("content"));
         if (block.path("is_error").asBoolean(false)) {
             if (output.isArray()) {
@@ -1401,7 +1404,7 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         return result;
     }
 
-    private JsonNode claudeToolResultOutputToResponses(JsonNode content, String model) {
+    private JsonNode claudeToolResultOutputToResponses(JsonNode content, String model, Map<String, JsonNode> functions) {
         if (content == null || content.isNull() || content.isTextual()) {
             return json.valueToTree(content == null ? "" : content.asText(""));
         }
@@ -1428,10 +1431,11 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
                     addClaudeTextPart(output, "Browser state: " + state, "input_text", block, model);
                 }
                 case "tool_reference" -> {
-                    ObjectNode text = json.objectNode();
-                    text.put("type", "input_text");
-                    text.put("text", "[tool_reference: " + block.path("tool_name").asText("") + "]");
-                    output.add(text);
+                    String name = ClaudeDeferredToolBridge.referenceName(block);
+                    JsonNode function = functions.get(name);
+                    String reference = function == null ? "[tool_reference: " + name + "]"
+                            : "Loaded function: " + name + "\nParameters: " + function.path("parameters");
+                    addClaudeTextPart(output, reference, "input_text", block, model);
                 }
                 default -> throw new ProtocolConversionException("CLAUDE_RESPONSES_UNSUPPORTED_TOOL_RESULT_CONTENT: " + type);
             }
@@ -3810,6 +3814,10 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
                 }
                 continue;
             }
+            if (ClaudeClientToolSearchBridge.isClientSearchCall(item)) {
+                item = ClaudeClientToolSearchBridge.asFunctionCall(item);
+                type = "function_call";
+            }
             if (ResponsesToolCallBridge.isToolCall(type)) {
                 ObjectNode toolUse = json.objectNode();
                 toolUse.put("type", "tool_use");
@@ -3923,7 +3931,8 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         if (output != null && output.isArray()) {
             for (JsonNode item : output) {
                 hasOutputItem = true;
-                if (ResponsesToolCallBridge.isToolCall(item.path("type").asText())) {
+                if (ResponsesToolCallBridge.isToolCall(item.path("type").asText())
+                        || ClaudeClientToolSearchBridge.isClientSearchCall(item)) {
                     hasToolCall = true;
                 }
                 for (JsonNode part : item.path("content")) {
