@@ -33,6 +33,14 @@ final class ClaudeDeferredToolBridge {
                                 referenced.add(referenceName(part));
                             }
                         }
+                    } else if ("tool_search_tool_result".equals(block.path("type").asText())
+                            && "tool_search_tool_search_result".equals(block.at("/content/type").asText())
+                            && !block.path("is_error").asBoolean()) {
+                        for (JsonNode reference : block.at("/content/tool_references")) {
+                            if ("tool_reference".equals(reference.path("type").asText())) {
+                                referenced.add(referenceName(reference));
+                            }
+                        }
                     }
                 }
             }

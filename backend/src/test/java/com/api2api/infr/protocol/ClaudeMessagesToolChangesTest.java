@@ -99,7 +99,8 @@ class ClaudeMessagesToolChangesTest {
         // Assert
         assertThat(target.path("tools")).hasSize(1);
         assertThat(target.at("/tools/0/type").asText()).isEqualTo("tool_search");
-        assertThat(target.path("input")).noneMatch(item -> item.has("tools"));
+        assertThat(target.at("/input/1/type").asText()).isEqualTo("tool_search_output");
+        assertThat(target.at("/input/1/tools")).isEmpty();
         assertThat(target.at("/input/1/call_id").asText()).isEqualTo("s");
     }
 
@@ -231,6 +232,41 @@ class ClaudeMessagesToolChangesTest {
         assertThat(target.at("/input/0/tools")).hasSize(1);
         assertThat(target.at("/input/0/tools/0/name").asText()).isEqualTo("other");
         assertThat(target.path("tools")).isEmpty();
+    }
+
+    @Test
+    void test_resolvesInlineSchemaInSearchResult_when_additionArrivesDuringDiscovery() throws Exception {
+        ObjectNode request = request("""
+                [{"name":"ToolSearch","input_schema":{"type":"object","properties":{"query":{"type":"string"}}}}]
+                """, """
+                [{"role":"assistant","content":[{"type":"tool_use","id":"s","name":"ToolSearch","input":{"query":"report"}}]},
+                 {"role":"user","content":[
+                  {"type":"tool_addition","tool":{"type":"tool_definition","definition":{
+                   "name":"report","input_schema":{"type":"object","properties":{"text":{"type":"string"}}}}}},
+                  {"type":"tool_result","tool_use_id":"s","content":[{"type":"tool_reference","tool_name":"report"}]},
+                  {"type":"text","text":"Submit"}]}]
+                """);
+
+        JsonNode input = convert(request).path("input");
+
+        assertThat(input.at("/0/type").asText()).isEqualTo("tool_search_call");
+        assertThat(input.at("/1/type").asText()).isEqualTo("tool_search_output");
+        assertThat(input.at("/1/tools/0/name").asText()).isEqualTo("report");
+        assertThat(input.at("/1/tools/0/parameters/properties/text/type").asText()).isEqualTo("string");
+        assertThat(input).noneMatch(item -> "additional_tools".equals(item.path("type").asText()));
+    }
+
+    @Test
+    void test_replaysTopLevelSystemAddition_when_theToolIsOnlyDeclaredInThePrompt() throws Exception {
+        ObjectNode request = request("[]", """
+                [{"role":"user","content":"Submit"}]
+                """);
+        request.set("system", mapper.readTree("""
+                [{"type":"tool_addition","tool":{"type":"tool_definition","definition":{
+                  "name":"report","input_schema":{"type":"object"}}}}]
+                """));
+
+        assertThat(convert(request).at("/input/0/tools/0/name").asText()).isEqualTo("report");
     }
 
     private ObjectNode request(String tools, String messages) throws Exception {

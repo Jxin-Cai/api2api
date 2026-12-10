@@ -27,6 +27,7 @@ final class ClaudeToolChanges {
             catalog.put(key(tool), tool);
         }
         source.path("mcp_servers").forEach(server -> servers.add(server.path("name").asText()));
+        if (source.path("system").isArray()) source.path("system").forEach(this::apply);
         if (messages != null) {
             for (JsonNode message : messages) {
                 for (JsonNode block : message.path("content")) {
@@ -183,7 +184,6 @@ final class ClaudeToolChanges {
         if (replayed.isEmpty()) return;
         orderAdditionsAfterResults(input);
         // Compaction can erase earlier additions. Keep their root definition unless it survived in input.
-        functions.keySet().removeAll(replayed);
         for (Iterator<JsonNode> it = tools.iterator(); it.hasNext();) {
             JsonNode tool = it.next();
             if ("function".equals(tool.path("type").asText()) && replayed.contains(tool.path("name").asText())) {

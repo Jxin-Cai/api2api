@@ -10,6 +10,7 @@ import com.api2api.domain.protocol.model.ProtocolPayload;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -57,7 +58,7 @@ class ClaudeResponsesCurrentSchemaTest {
         assertThat(result.path("input")).isEqualTo(mapper.readTree("""
                 [{"type":"message","role":"%s","content":[{"type":"input_text","text":"first"}]},
                  {"type":"message","role":"%s","content":[{"type":"input_text","text":"second"}]}]
-                """.formatted(role, role)));
+                """.formatted("system".equals(role) ? "developer" : role, "system".equals(role) ? "developer" : role)));
     }
 
     @ParameterizedTest
@@ -139,14 +140,78 @@ class ClaudeResponsesCurrentSchemaTest {
         assertThat(result.at("/input/1/content/0").has("prompt_cache_breakpoint")).isFalse();
     }
 
-    @Test
-    void test_rejectsTooSmallBudget_when_claudeLimitIsBelowResponsesMinimum() {
-        // Arrange
-        ObjectNode request = request("gpt-6-astra").put("max_tokens", 8);
+    @ParameterizedTest
+    @CsvSource({"1,16", "15,16", "16,16", "17,17"})
+    void test_preservesValidBudgetOrUsesMinimum_when_claudeSpecifiesPositiveLimit(int limit, int expected) throws Exception {
+        ObjectNode request = request("gpt-6-astra").put("max_tokens", limit);
+        assertThat(convert(request, false).path("max_output_tokens").asInt()).isEqualTo(expected);
+    }
 
-        // Act / Assert
-        assertThatThrownBy(() -> convert(request, false))
-                .hasMessageContaining("CLAUDE_RESPONSES_MAX_OUTPUT_TOKENS_MUST_BE_AT_LEAST_16");
+    @ParameterizedTest
+    @ValueSource(strings = {"-1", "12.5", "\"8\"", "18446744073709551616"})
+    void test_rejectsInvalidBudget_when_limitIsNotRepresentable(String limit) throws Exception {
+        ObjectNode request = request("gpt-6-astra");
+        request.set("max_tokens", mapper.readTree(limit));
+        assertThatThrownBy(() -> convert(request, false)).hasMessageContaining("CLAUDE_RESPONSES_INVALID_MAX_TOKENS");
+    }
+
+    @Test
+    void test_requestsReasoning_when_betweenToolsThinkingIsSelected() throws Exception {
+        ObjectNode request = request("gpt-6-astra");
+        request.putObject("thinking").put("type", "between_tools");
+        assertThat(convert(request, false).path("reasoning"))
+                .isEqualTo(mapper.readTree("{\"effort\":\"medium\",\"summary\":\"auto\"}"));
+    }
+
+    @Test
+    void test_preservesLiteralBillingHeader_when_userQuotesOne() throws Exception {
+        ObjectNode request = request("gpt-6-astra");
+        String header = "x-anthropic-billing-header: example";
+        request.putArray("system").addObject().put("type", "text").put("text", header);
+        request.putArray("messages").addObject().put("role", "user").put("content", header);
+        JsonNode input = convert(request, false).path("input");
+        assertThat(input).hasSize(1);
+        assertThat(input.at("/0/content/0/text").asText()).isEqualTo(header);
+    }
+
+    @Test
+    void test_keepsCallerTier_when_fastModeHeaderAndExplicitTierCoexist() throws Exception {
+        ObjectNode request = request("gpt-6-astra");
+        assertThat(convert(request, false, "fast-mode-2026-02-01").path("service_tier").asText()).isEqualTo("priority");
+        request.put("service_tier", "standard_only");
+        assertThat(convert(request, false, "fast-mode-2026-02-01").path("service_tier").asText()).isEqualTo("default");
+    }
+
+    @Test
+    void test_requestsWebSources_when_hostedWebSearchIsDeclared() throws Exception {
+        ObjectNode request = request("gpt-6-astra");
+        request.putArray("tools").addObject().put("type", "web_search_20250305").put("name", "web_search");
+        assertThat(convert(request, false).path("include")).isEqualTo(mapper.readTree("""
+                ["reasoning.encrypted_content","web_search_call.action.sources"]"""));
+    }
+
+    @Test
+    void test_usesPngDataUri_when_imageMediaTypeIsEmpty() throws Exception {
+        ObjectNode request = request("gpt-6-astra");
+        request.putArray("messages").addObject().put("role", "user").putArray("content").addObject()
+                .put("type", "image").putObject("source").put("type", "base64").put("data", "YWJj").put("media_type", "");
+        assertThat(convert(request, false).at("/input/0/content/0/image_url").asText()).isEqualTo("data:image/png;base64,YWJj");
+    }
+
+    @Test
+    void test_preservesVisibleHistory_when_providerBlocksIncludePrivateState() throws Exception {
+        ObjectNode request = request("gpt-6-astra");
+        request.set("messages", mapper.readTree("""
+                [{"role":"assistant","content":[
+                  {"type":"server_tool_use","name":"web_search","id":"srv","input":{"query":"weather"}},
+                  {"type":"web_search_tool_result","tool_use_id":"srv","content":[{"type":"web_search_result",
+                   "title":"Forecast","url":"https://example.com/weather","encrypted_content":"opaque-secret"}]},
+                  {"type":"future_block","text":"Visible","signature":"opaque-secret"}]},
+                 {"role":"user","content":[{"type":"future_metadata","data":"opaque-secret"},{"type":"text","text":"Continue"}]}]
+                """));
+        JsonNode input = convert(request, false).path("input");
+        assertThat(input.toString()).contains("weather", "Forecast", "Visible", "Continue").doesNotContain("opaque-secret");
+        assertThat(input).allMatch(item -> "message".equals(item.path("type").asText()));
     }
 
     @Test
@@ -250,7 +315,6 @@ class ClaudeResponsesCurrentSchemaTest {
 
     @ParameterizedTest
     @CsvSource({
-            "thinking,between_tools,CLAUDE_RESPONSES_THINKING_TYPE_NOT_SUPPORTED",
             "thinking,future_mode,CLAUDE_RESPONSES_THINKING_TYPE_NOT_SUPPORTED",
             "tool_choice,future_mode,CLAUDE_RESPONSES_INVALID_TOOL_CHOICE",
             "compaction,summarize,CLAUDE_RESPONSES_EXPLICIT_COMPACTION_NOT_SUPPORTED"
@@ -309,13 +373,14 @@ class ClaudeResponsesCurrentSchemaTest {
         return request;
     }
 
-    private JsonNode convert(ObjectNode request, boolean explicitCache) throws Exception {
+    private JsonNode convert(ObjectNode request, boolean explicitCache, String... betaFeatures) throws Exception {
         ProtocolConversionProperties properties = new ProtocolConversionProperties();
         properties.setResponsesExplicitCacheBreakpointsEnabled(explicitCache);
         ProtocolMessageConverter converter = new ProtocolConverterConfiguration(properties)
                 .claudeMessagesToOpenAIResponsesRequest(new ProtocolJsonSupport(mapper), new SseEventTransformer());
         return mapper.readTree(converter.convert(
                 ProtocolPayload.of(ProtocolType.CLAUDE_MESSAGES, request.toString(), request.path("stream").asBoolean()),
-                ProtocolConversionRequest.of(request.path("stream").asBoolean(), false, true)).body());
+                ProtocolConversionRequest.of(request.path("stream").asBoolean(), false, true)
+                        .withAnthropicBetaFeatures(List.of(betaFeatures))).body());
     }
 }

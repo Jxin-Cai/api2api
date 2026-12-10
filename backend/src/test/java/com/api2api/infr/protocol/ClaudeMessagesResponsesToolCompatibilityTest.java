@@ -330,6 +330,7 @@ class ClaudeMessagesResponsesToolCompatibilityTest {
                     {"type":"tool_use","id":"a","name":"ToolSearch","input":{"query":"other"}},
                     {"type":"tool_use","id":"b","name":"ToolSearch","input":{"query":"report"}}]},
                  {"role":"user","content":[
+                    {"type":"text","text":"Continue with both tools"},
                     {"type":"tool_result","tool_use_id":"b","content":[{"type":"tool_reference","tool_name":"SendMessage"}]},
                     {"type":"tool_result","tool_use_id":"a","content":[{"type":"text","text":"One match"},
                         {"type":"tool_reference","tool_name":"Other"}]}]}]
@@ -342,12 +343,12 @@ class ClaudeMessagesResponsesToolCompatibilityTest {
         assertThat(mapped.at("/input/1/type").asText()).isEqualTo("tool_search_call");
         assertThat(mapped.at("/input/2/call_id").asText()).isEqualTo("b");
         assertThat(mapped.at("/input/2/tools/0/name").asText()).isEqualTo("SendMessage");
-        assertThat(mapped.at("/input/0/type").asText()).isEqualTo("function_call");
+        assertThat(mapped.at("/input/0/type").asText()).isEqualTo("tool_search_call");
         assertThat(mapped.at("/input/3/call_id").asText()).isEqualTo("a");
-        assertThat(mapped.at("/input/3/output/0/text").asText()).isEqualTo("One match");
-        assertThat(mapped.at("/input/3/output/1/text").asText()).contains("Loaded function: Other");
-        assertThat(mapped.at("/tools/1/name").asText()).isEqualTo("Other");
-        assertThat(mapped.at("/tools/1/defer_loading").isMissingNode()).isTrue();
+        assertThat(mapped.at("/input/3/tools/0/name").asText()).isEqualTo("Other");
+        assertThat(mapped.at("/input/4/content/0/text").asText()).isEqualTo("One match");
+        assertThat(mapped.at("/input/5/content/0/text").asText()).isEqualTo("Continue with both tools");
+        assertThat(mapped.path("tools")).hasSize(1);
     }
 
     @Test
@@ -370,10 +371,11 @@ class ClaudeMessagesResponsesToolCompatibilityTest {
 
         // Assert
         assertThat(mapped.path("tools")).hasSize(1);
-        assertThat(mapped.at("/input/2/output/0/text").asText()).isEqualTo("[Tool execution failed]");
-        assertThat(mapped.at("/input/2/output/1/text").asText()).isEqualTo("[tool_reference: SendMessage]");
-        assertThat(mapped.at("/input/3/output/0/text").asText()).isEqualTo("[tool_reference: Retired]");
-        assertThat(mapped.path("input")).noneSatisfy(i -> assertThat(i.path("type").asText()).isEqualTo("tool_search_output"));
+        assertThat(mapped.at("/input/2/tools").isArray()).isTrue();
+        assertThat(mapped.at("/input/2/tools")).isEmpty();
+        assertThat(mapped.at("/input/3/tools").isArray()).isTrue();
+        assertThat(mapped.at("/input/3/tools")).isEmpty();
+        assertThat(mapped.at("/input/4/content/0/text").asText()).isEqualTo("[Tool execution failed]");
     }
 
     @Test
@@ -394,11 +396,65 @@ class ClaudeMessagesResponsesToolCompatibilityTest {
         JsonNode mapped = convertRequest(request);
 
         // Assert
-        assertThat(mapped.at("/input/1/output").asText()).contains("cleared");
+        assertThat(mapped.at("/input/2/content/0/text").asText()).contains("cleared");
         assertThat(mapped.path("tools")).hasSize(2);
         assertThat(mapped.at("/tools/1/name").asText()).isEqualTo("SendMessage");
         assertThat(mapped.at("/tools/1/parameters")).isEqualTo(request.at("/tools/1/input_schema"));
         assertThat(mapped.at("/tools/1/defer_loading").isMissingNode()).isTrue();
+    }
+
+    @Test
+    void test_declaresClientSearchFromFirstTurn_when_onlyAnEagerToolIsKnownAndForced() throws Exception {
+        ObjectNode request = clientSearchRequest();
+        ArrayNode tools = (ArrayNode) request.get("tools");
+        tools.remove(2);
+        ((ObjectNode) tools.get(1)).remove("defer_loading");
+        request.putObject("tool_choice").put("type", "tool").put("name", "SendMessage");
+
+        JsonNode mapped = convertRequest(request);
+
+        assertThat(mapped.at("/tools/0/execution").asText()).isEqualTo("client");
+        assertThat(mapped.at("/tools/1/name").asText()).isEqualTo("SendMessage");
+        assertThat(mapped.at("/tool_choice/name").asText()).isEqualTo("SendMessage");
+    }
+
+    @Test
+    void test_keepsBothSidesAsFunction_when_toolSearchReturnsMultimodalOutput() throws Exception {
+        ObjectNode request = clientSearchRequest();
+        request.set("messages", mapper.readTree("""
+                [{"role":"assistant","content":[{"type":"tool_use","name":"ToolSearch","id":"s","input":{}}]},
+                 {"role":"user","content":[{"type":"tool_result","tool_use_id":"s","content":[
+                  {"type":"tool_reference","tool_name":"SendMessage"},
+                  {"type":"image","source":{"type":"url","url":"https://example.com/result.png"}}]}]}]
+                """));
+        JsonNode mapped = convertRequest(request);
+        assertThat(mapped.at("/input/0/type").asText()).isEqualTo("function_call");
+        assertThat(mapped.at("/input/1/output/1/type").asText()).isEqualTo("input_image");
+        assertThat(mapped.path("tools")).anyMatch(tool -> "ToolSearch".equals(tool.path("name").asText()));
+    }
+
+    @Test
+    void test_restoresClientSearch_when_argumentsArriveAsEncodedJson() throws Exception {
+        ObjectNode upstream = searchResponse("client");
+        ((ObjectNode) upstream.at("/output/0")).put("arguments", "{\"query\":\"docs\"}");
+        assertThat(convertResponse(upstream).at("/content/0/input/query").asText()).isEqualTo("docs");
+    }
+
+    @Test
+    void test_activatesOnlyNamedTool_when_nativeClaudeHostedSearchHasCompleted() throws Exception {
+        ObjectNode request = requestWithTools("gpt-6.2-sol", """
+                [{"name":"report","defer_loading":true,"input_schema":{"type":"object"}},
+                 {"name":"other","defer_loading":true,"input_schema":{"type":"object"}}]
+                """);
+        request.set("messages", mapper.readTree("""
+                [{"role":"assistant","content":[{"type":"tool_search_tool_result","tool_use_id":"srv",
+                   "content":{"type":"tool_search_tool_search_result","tool_references":[
+                    {"type":"tool_reference","tool_name":"report"}]}}]},
+                 {"role":"user","content":"Report"}]
+                """));
+        JsonNode tools = convertRequest(request).path("tools");
+        assertThat(tools.at("/1/defer_loading").isMissingNode()).isTrue();
+        assertThat(tools.at("/2/defer_loading").asBoolean()).isTrue();
     }
 
     @Test

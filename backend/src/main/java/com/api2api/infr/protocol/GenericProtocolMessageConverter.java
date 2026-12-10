@@ -112,6 +112,11 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
     @Override
     protected JsonNode convertRequestJson(JsonNode source, ProtocolConversionRequest requirement) {
         JsonNode target = requestConverter.apply(source);
+        if (sourceProtocol() == ProtocolType.CLAUDE_MESSAGES && targetProtocol() == ProtocolType.OPENAI_RESPONSES
+                && !source.hasNonNull("speed") && !source.hasNonNull("service_tier")
+                && requirement.anthropicBetaFeatures().contains("fast-mode-2026-02-01")) {
+            ((ObjectNode) target).put("service_tier", "priority");
+        }
         return targetProtocol() == ProtocolType.OPENAI_RESPONSES
                 ? OpenAIResponsesRequestConverter.normalizeInputItems(target) : target;
     }
@@ -726,18 +731,20 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
     private ObjectNode claudeRequestToResponses(JsonNode source) {
         validateClaudeResponsesRequest(source);
         source = ConversationEffortBridge.resolveClaudeRequest(source);
-        if (source.path("max_tokens").isIntegralNumber() && source.path("max_tokens").asLong() == 0) {
-            throw new ProtocolConversionException("CLAUDE_RESPONSES_CACHE_ONLY_REQUEST_NOT_SUPPORTED");
-        }
-        if (source.hasNonNull("max_tokens") && (!source.path("max_tokens").isIntegralNumber()
-                || source.path("max_tokens").asLong() < MIN_RESPONSES_OUTPUT_TOKENS)) {
-            throw new ProtocolConversionException("CLAUDE_RESPONSES_MAX_OUTPUT_TOKENS_MUST_BE_AT_LEAST_16");
-        }
         String model = source.path("model").asText("");
         ObjectNode target = json.objectNode();
         copyIfPresent(source, target, "model");
         copyIfPresent(source, target, "stream");
-        copyIfPresent(source, target, "max_tokens", "max_output_tokens");
+        JsonNode limit = source.path("max_tokens");
+        if (!limit.isMissingNode() && !limit.isNull()) {
+            if (!limit.isIntegralNumber() || !limit.canConvertToLong() || limit.longValue() < 0) {
+                throw new ProtocolConversionException("CLAUDE_RESPONSES_INVALID_MAX_TOKENS");
+            }
+            if (limit.longValue() == 0) {
+                throw new ProtocolConversionException("CLAUDE_RESPONSES_CACHE_ONLY_REQUEST_NOT_SUPPORTED");
+            }
+            target.put("max_output_tokens", Math.max(limit.longValue(), MIN_RESPONSES_OUTPUT_TOKENS));
+        }
         if (!isReasoningModel(model)) {
             copyIfPresent(source, target, "temperature");
             copyIfPresent(source, target, "top_p");
@@ -786,7 +793,7 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         ArrayNode mappedTools = claudeToolsToResponses(
                 source.get("tools"), source.get("mcp_servers"), source.get("container"), model);
         Map<String, JsonNode> functions = ClaudeDeferredToolBridge.indexFunctions(mappedTools);
-        ArrayNode input = claudeSystemToResponsesInput(source.get("system"), model);
+        ArrayNode input = claudeSystemToResponsesInput(source.get("system"), model, functions, changes, true);
         input.addAll(claudeMessagesToResponsesInput(optimizedMessages, model, functions, changes));
         changes.finishReplay(input, mappedTools, functions);
         applyToolChangeCacheControl(input, source.get("cache_control"), model, changes);
@@ -798,6 +805,12 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         target.set("input", input);
         if (!mappedTools.isEmpty()) {
             target.set("tools", mappedTools);
+            for (JsonNode tool : mappedTools) {
+                if ("web_search".equals(tool.path("type").asText())) {
+                    include.add("web_search_call.action.sources");
+                    break;
+                }
+            }
         }
         JsonNode toolChoice = source.get("tool_choice");
         if (toolChoice != null && !toolChoice.isNull()) {
@@ -875,50 +888,32 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         };
     }
 
-    private ArrayNode claudeSystemToResponsesInput(JsonNode system, String model) {
+    private ArrayNode claudeSystemToResponsesInput(JsonNode system, String model,
+                                                 Map<String, JsonNode> functions, ClaudeToolChanges changes,
+                                                 boolean topLevel) {
         ArrayNode input = json.arrayNode();
-        if (system == null || system.isNull()) {
-            return input;
-        }
         ArrayNode content = json.arrayNode();
-        if (system.isTextual()) {
-            addClaudeTextPart(content, system.asText(""), "input_text");
-        } else if (system.isArray()) {
+        if (system != null && system.isTextual() && !(topLevel && isAnthropicBillingHeader(system.asText()))) {
+            addClaudeTextPart(content, system.asText(), "input_text");
+        } else if (system != null && system.isArray()) {
             for (JsonNode block : system) {
-                if ("text".equals(block.path("type").asText(""))) {
-                    addClaudeTextPart(content, block.path("text").asText(""), "input_text", block, model);
+                switch (block.path("type").asText()) {
+                    case "text" -> {
+                        String text = block.path("text").asText();
+                        if (!(topLevel && isAnthropicBillingHeader(text))) {
+                            addClaudeTextPart(content, text, "input_text", block, model);
+                        }
+                    }
+                    case "tool_addition", "tool_reference" -> {
+                        flushResponsesMessage(input, "developer", content, null);
+                        changes.appendAddition(block, functions, input);
+                    }
+                    case "tool_removal" -> { /* Already applied to the inventory. */ }
+                    default -> appendExtensionText(content, block, "input_text", model);
                 }
             }
         }
-        if (!content.isEmpty()) {
-            ObjectNode mapped = json.objectNode();
-            mapped.put("type", "message");
-            mapped.put("role", "developer");
-            mapped.set("content", content);
-            input.add(mapped);
-        }
-        return input;
-    }
-
-    private ArrayNode claudeMidConversationSystemToResponsesInput(JsonNode block, String model,
-                                                                  Map<String, JsonNode> functions, ClaudeToolChanges changes) {
-        JsonNode content = block.get("content");
-        ArrayNode input = json.arrayNode();
-        if (content != null && content.isArray()) {
-            ArrayNode text = json.arrayNode();
-            for (JsonNode part : content) {
-                if ("tool_addition".equals(part.path("type").asText()) || "tool_reference".equals(part.path("type").asText())) {
-                    flushResponsesMessage(input, "developer", text, null);
-                    changes.appendAddition(part, functions, input);
-                } else if ("text".equals(part.path("type").asText())) {
-                    addClaudeTextPart(text, part.path("text").asText(), "input_text", part, model);
-                }
-            }
-            flushResponsesMessage(input, "developer", text, null);
-        } else {
-            input = claudeSystemToResponsesInput(content, model);
-        }
-        applyToolChangeCacheControl(input, block.get("cache_control"), model, changes);
+        flushResponsesMessage(input, "developer", content, null);
         return input;
     }
 
@@ -942,6 +937,7 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
                     || (content.isTextual() && content.asText().isEmpty()))) {
                 continue;
             }
+            if ("system".equals(role)) role = "developer";
             if (content == null || content.isTextual()) {
                 ObjectNode mapped = json.objectNode();
                 mapped.put("type", "message");
@@ -970,15 +966,21 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
                     case "image" -> addClaudeImagePart(messageContent, block, model);
                     case "document" -> addClaudeDocumentPart(messageContent, block, model);
                     case "search_result" -> addClaudeSearchResultPart(messageContent, block, textType, model);
-                    case "tool_use", "server_tool_use" -> convertToolUseBlockToResponses(
-                            block, input, role, messageContent, assistantPhase);
-                    case "tool_result", "code_execution_tool_result" -> convertToolResultBlockToResponses(
-                            block, input, role, messageContent, assistantPhase, toolCallers, functions, model);
-                    case "mcp_tool_use", "mcp_tool_result", "web_search_tool_result",
-                         "web_fetch_tool_result", "bash_code_execution_tool_result",
-                         "text_editor_code_execution_tool_result", "tool_search_tool_result" ->
-                            throw new ProtocolConversionException("CLAUDE_RESPONSES_SERVER_TOOL_HISTORY_NOT_LOSSLESS: "
-                                    + block.path("type").asText(""));
+                    case "tool_use" -> {
+                        flushResponsesMessage(input, role, messageContent, assistantPhase);
+                        input.add(claudeToolUseToResponses(block));
+                    }
+                    case "tool_result" -> {
+                        // Parallel results must answer the calls before the user's accompanying text.
+                        if (!"user".equals(role)) flushResponsesMessage(input, role, messageContent, assistantPhase);
+                        input.add(claudeToolResultToResponses(block, toolCallers, functions, model));
+                    }
+                    case "mcp_tool_use", "server_tool_use", "mcp_tool_result", "web_search_tool_result",
+                         "web_fetch_tool_result", "code_execution_tool_result", "bash_code_execution_tool_result",
+                         "text_editor_code_execution_tool_result", "tool_search_tool_result" -> {
+                        String visible = ClaudeHostedToolHistory.describe(block);
+                        addClaudeTextPart(messageContent, visible, textType, block, model);
+                    }
                     case "thinking", "redacted_thinking" -> convertThinkingBlockToResponses(
                             block, input, role, messageContent, assistantPhase);
                     case "compaction" -> {
@@ -996,18 +998,30 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
                     }
                     case "mid_conv_system" -> {
                         flushResponsesMessage(input, role, messageContent, assistantPhase);
-                        input.addAll(claudeMidConversationSystemToResponsesInput(block, model, functions, changes));
+                        ArrayNode system = claudeSystemToResponsesInput(block.get("content"), model, functions, changes, false);
+                        applyToolChangeCacheControl(system, block.get("cache_control"), model, changes);
+                        input.addAll(system);
                     }
                     case "fallback" -> {
                         // Claude fallback replay blocks are not rendered into the prompt.
                     }
-                    default -> throw new ProtocolConversionException("CLAUDE_RESPONSES_UNSUPPORTED_CONTENT_BLOCK: " + block.path("type").asText(""));
+                    default -> appendExtensionText(messageContent, block, textType, model);
                 }
             }
             flushResponsesMessage(input, role, messageContent, assistantPhase);
         }
         restoreToolOutputNamespaces(input);
         return input;
+    }
+
+    private void appendExtensionText(ArrayNode parts, JsonNode block, String textType, String model) {
+        if (!block.isObject() || !block.path("type").isTextual() || block.path("type").asText().isBlank()) {
+            throw new ProtocolConversionException("CLAUDE_RESPONSES_INVALID_CONTENT_BLOCK");
+        }
+        // Provider-specific replay metadata has no Responses item. Only carry public text.
+        if (block.path("text").isTextual()) {
+            addClaudeTextPart(parts, block.get("text").textValue(), textType, block, model);
+        }
     }
 
     private void restoreToolOutputNamespaces(ArrayNode input) {
@@ -1030,38 +1044,6 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         String text = block.path("text").asText("");
         if (!(containsCompactionState && RESPONSES_COMPACTION_VISIBLE_TEXT.equals(text))) {
             addClaudeTextPart(messageContent, text, textType, block, model);
-        }
-    }
-
-    private void convertToolUseBlockToResponses(JsonNode block, ArrayNode input,
-                                                String role, ArrayNode messageContent, String assistantPhase) {
-        String blockType = block.path("type").asText("");
-        if ("server_tool_use".equals(blockType)) {
-            if (!ResponsesProgrammaticToolBridge.isSyntheticProgramToolId(
-                    block.path("id").asText(""))) {
-                throw new ProtocolConversionException(
-                        "CLAUDE_RESPONSES_SERVER_TOOL_HISTORY_NOT_LOSSLESS: server_tool_use");
-            }
-        } else {
-            flushResponsesMessage(input, role, messageContent, assistantPhase);
-            input.add(claudeToolUseToResponses(block));
-        }
-    }
-
-    private void convertToolResultBlockToResponses(JsonNode block, ArrayNode input,
-                                                   String role, ArrayNode messageContent, String assistantPhase,
-                                                   Map<String, JsonNode> toolCallers, Map<String, JsonNode> functions,
-                                                   String model) {
-        String blockType = block.path("type").asText("");
-        if ("code_execution_tool_result".equals(blockType)) {
-            if (!ResponsesProgrammaticToolBridge.isSyntheticProgramToolId(
-                    block.path("tool_use_id").asText(""))) {
-                throw new ProtocolConversionException(
-                        "CLAUDE_RESPONSES_SERVER_TOOL_HISTORY_NOT_LOSSLESS: code_execution_tool_result");
-            }
-        } else {
-            flushResponsesMessage(input, role, messageContent, assistantPhase);
-            input.add(claudeToolResultToResponses(block, toolCallers, functions, model));
         }
     }
 
@@ -1154,7 +1136,7 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
     }
 
     private void addClaudeTextPart(ArrayNode content, String value, String type) {
-        if (value == null || value.isBlank() || isAnthropicBillingHeader(value)) {
+        if (value == null || value.isBlank()) {
             return;
         }
         ObjectNode text = json.objectNode();
@@ -1477,7 +1459,7 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
                             : "Loaded function: " + name + "\nParameters: " + function.path("parameters");
                     addClaudeTextPart(output, reference, "input_text", block, model);
                 }
-                default -> throw new ProtocolConversionException("CLAUDE_RESPONSES_UNSUPPORTED_TOOL_RESULT_CONTENT: " + type);
+                default -> appendExtensionText(output, block, "input_text", model);
             }
         }
         return output.isEmpty() ? json.valueToTree("") : output;
@@ -1555,10 +1537,10 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
                 }
             } else if (!reasoning.has("effort") && "adaptive".equals(type)) {
                 reasoning.put("effort", "high");
-            } else if (!reasoning.has("effort") && "enabled".equals(type)) {
+            } else if (!reasoning.has("effort") && ("enabled".equals(type) || "between_tools".equals(type))) {
                 reasoning.put("effort", reasoningEffortFromBudget(thinking.path("budget_tokens").asInt(0)));
             }
-            if (!Set.of("enabled", "disabled", "adaptive").contains(type)) {
+            if (!Set.of("enabled", "disabled", "adaptive", "between_tools").contains(type)) {
                 throw new ProtocolConversionException("CLAUDE_RESPONSES_THINKING_TYPE_NOT_SUPPORTED: " + type);
             }
         }

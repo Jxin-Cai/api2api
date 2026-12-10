@@ -34,6 +34,16 @@ class ProtocolContractRegistryTest {
     }
 
     @Test
+    void test_requiresToolCapableRoute_when_systemPromptContainsAnAddition() {
+        String body = """
+                {"model":"gpt-6.2-sol","max_tokens":32,"messages":[{"role":"user","content":"Report"}],
+                 "system":[{"type":"tool_addition","tool":{"type":"tool_definition","definition":{
+                 "name":"report","input_schema":{"type":"object"}}}}]}
+                """;
+        assertTrue(registry.parseRequest(ProtocolType.CLAUDE_MESSAGES, body).toolCallingRequired());
+    }
+
+    @Test
     void test_acceptsDefaultFallbackAndThread_when_currentMessagesRequestIsParsed() throws Exception {
         // Arrange
         String body = """

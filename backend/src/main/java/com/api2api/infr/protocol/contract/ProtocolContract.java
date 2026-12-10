@@ -96,6 +96,7 @@ public final class ProtocolContract {
         ContentSignals contentSignals = contentSignals(root);
         boolean toolCalling = present(root, "tools") || present(root, "tool_choice")
                 || present(root, "toolConfig") || present(root, "mcp_servers")
+                || (protocolType == ProtocolType.CLAUDE_MESSAGES && containsToolChange(root.path("system")))
                 || contentSignals.toolCalling();
         boolean reasoning = present(root, "thinking") || present(root, "reasoning")
                 || present(root, "additionalModelRequestFields.thinking")

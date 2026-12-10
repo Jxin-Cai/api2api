@@ -23,11 +23,11 @@ final class ClaudeClientToolSearchBridge {
     static ObjectNode asFunctionCall(JsonNode item) {
         String id = item.path("call_id").asText("");
         JsonNode arguments = item.path("arguments");
-        if (id.isBlank() || !arguments.isObject()) {
+        if (id.isBlank() || !(arguments.isObject() || (arguments.isTextual() && !arguments.textValue().isBlank()))) {
             throw new ProtocolConversionException("RESPONSES_CLAUDE_INVALID_CLIENT_TOOL_SEARCH_CALL");
         }
         return ((ObjectNode) item).objectNode().put("type", "function_call").put("name", NAME)
-                .put("call_id", id).put("arguments", arguments.toString());
+                .put("call_id", id).put("arguments", arguments.isTextual() ? arguments.textValue() : arguments.toString());
     }
 
     static boolean apply(ArrayNode tools, ArrayNode input, JsonNode source, JsonNode messages,
@@ -37,8 +37,11 @@ final class ClaudeClientToolSearchBridge {
                 || !search.at("/parameters/properties/query").isObject()) {
             return false;
         }
-        if ("tool".equals(source.path("tool_choice").path("type").asText())) {
-            return false; // Named choices still need the selected top-level function.
+        JsonNode choice = source.path("tool_choice");
+        String forced = "tool".equals(choice.path("type").asText()) ? choice.path("name").asText() : "";
+        JsonNode selected = functions.get(forced);
+        if (NAME.equals(forced) || (selected != null && selected.path("defer_loading").asBoolean())) {
+            return false;
         }
         for (JsonNode tool : source.path("tools")) {
             if (tool.path("type").asText().startsWith("tool_search_tool")) {
@@ -59,15 +62,13 @@ final class ClaudeClientToolSearchBridge {
             }
         }
         SearchHistory history = SearchHistory.from(messages, functions, tools);
-        if (hostedSearch == null && history.revealed().isEmpty()) {
-            return false;
-        }
+        if (history == null) return false; // Keep the function and its outputs together on this route.
         // Keep a previously used function callable even after context editing cleared the discovery.
         ClaudeDeferredToolBridge.activateReferencedTools(tools, source.path("messages"), source.path("tool_choice"));
         for (int i = tools.size() - 1; i >= 0; i--) {
             JsonNode tool = tools.get(i);
             boolean loadedBySearch = "function".equals(tool.path("type").asText())
-                    && history.revealed().contains(tool.path("name").asText());
+                    && history.revealedDeferred().contains(tool.path("name").asText());
             if (tool == hostedSearch || tool == search || tool.path("defer_loading").asBoolean() || loadedBySearch) {
                 tools.remove(i);
             }
@@ -82,76 +83,113 @@ final class ClaudeClientToolSearchBridge {
         return true;
     }
 
-    private record SearchHistory(Map<String, JsonNode> calls, Map<String, ObjectNode> outputs, Set<String> revealed) {
+    private record SearchResult(ObjectNode output, ArrayNode notes) {}
 
+    private record SearchHistory(Map<String, JsonNode> calls, Map<String, SearchResult> results, Set<String> revealedDeferred) {
         static SearchHistory from(JsonNode messages, Map<String, JsonNode> functions, ArrayNode tools) {
             Map<String, JsonNode> calls = new HashMap<>();
-            Map<String, ObjectNode> outputs = new HashMap<>();
-            Set<String> revealed = new HashSet<>();
-            if (messages == null) {
-                return new SearchHistory(calls, outputs, revealed);
-            }
+            Map<String, SearchResult> results = new HashMap<>();
+            Set<String> revealedDeferred = new HashSet<>();
+            if (messages == null) return new SearchHistory(calls, results, revealedDeferred);
             for (JsonNode message : messages) {
                 for (JsonNode block : message.path("content")) {
                     String type = block.path("type").asText();
                     if ("tool_use".equals(type) && NAME.equals(block.path("name").asText())
-                            && !block.hasNonNull("toolset_name") && block.path("input").isObject()
-                            && "direct".equals(block.path("caller").path("type").asText("direct"))) {
+                            && !block.hasNonNull("toolset_name")) {
+                        if (!block.path("input").isObject()
+                                || !"direct".equals(block.path("caller").path("type").asText("direct"))) return null;
                         calls.put(block.path("id").asText(), block.get("input"));
-                    } else if ("tool_result".equals(type) && calls.containsKey(block.path("tool_use_id").asText())) {
+                    } else if ("tool_result".equals(type)) {
                         String id = block.path("tool_use_id").asText();
-                        ObjectNode output = searchOutput(tools, id, block, functions);
-                        if (output != null) {
-                            outputs.put(id, output);
-                            output.path("tools").forEach(tool -> revealed.add(tool.path("name").asText()));
+                        if (!calls.containsKey(id)) continue;
+                        SearchResult result = searchResult(tools, id, block, functions);
+                        // A multimodal or cache-controlled result must remain a function_call_output.
+                        if (result == null) return null;
+                        results.put(id, result);
+                        for (JsonNode tool : result.output().path("tools")) {
+                            if (tool.path("defer_loading").asBoolean()) revealedDeferred.add(tool.path("name").asText());
                         }
                     }
                 }
             }
-            return new SearchHistory(calls, outputs, revealed);
+            return new SearchHistory(calls, results, revealedDeferred);
         }
 
         void replay(ArrayNode input) {
-            for (int i = 0; i < input.size(); i++) {
-                JsonNode item = input.get(i);
+            ArrayNode rewritten = input.arrayNode();
+            ArrayNode notes = input.arrayNode();
+            Set<JsonNode> loaded = new HashSet<>();
+            for (JsonNode item : input) {
                 String id = item.path("call_id").asText();
-                ObjectNode output = outputs.get(id);
-                if (output == null) {
-                    continue;
+                String type = item.path("type").asText();
+                if (!"function_call_output".equals(type) && !"custom_tool_call_output".equals(type)
+                        && !"tool_search_output".equals(type)) {
+                    flushNotes(rewritten, notes);
                 }
-                if ("function_call".equals(item.path("type").asText()) && NAME.equals(item.path("name").asText())) {
+                if ("function_call".equals(type) && NAME.equals(item.path("name").asText())
+                        && !item.hasNonNull("namespace") && calls.containsKey(id)) {
                     ObjectNode call = nativeItem(input, "tool_search_call", id);
                     call.set("arguments", calls.get(id));
-                    input.set(i, call);
-                } else if ("function_call_output".equals(item.path("type").asText())) {
-                    input.set(i, output);
+                    rewritten.add(call);
+                } else if ("function_call_output".equals(type) && results.containsKey(id)) {
+                    SearchResult result = results.get(id);
+                    rewritten.add(result.output());
+                    result.output().path("tools").forEach(loaded::add);
+                    notes.addAll(result.notes());
+                } else if ("additional_tools".equals(type) && !loaded.isEmpty() && item.path("tools").isArray()) {
+                    // The same client turn can announce the schema and return it as a search hit.
+                    ObjectNode addition = item.deepCopy();
+                    ArrayNode remaining = addition.putArray("tools");
+                    for (JsonNode tool : item.path("tools")) {
+                        if (!loaded.contains(tool)) remaining.add(tool);
+                    }
+                    if (!remaining.isEmpty()) rewritten.add(addition);
+                } else {
+                    rewritten.add(item);
                 }
             }
+            flushNotes(rewritten, notes);
+            input.removeAll().addAll(rewritten);
+        }
+
+        private static void flushNotes(ArrayNode input, ArrayNode notes) {
+            if (notes.isEmpty()) return;
+            input.addObject().put("type", "message").put("role", "user").putArray("content").addAll(notes);
+            notes.removeAll();
         }
     }
 
-    private static ObjectNode searchOutput(ArrayNode tools, String id, JsonNode result, Map<String, JsonNode> functions) {
-        JsonNode content = result.path("content");
-        if (result.path("is_error").asBoolean() || !content.isArray() || result.hasNonNull("cache_control")) {
-            return null;
-        }
+    private static SearchResult searchResult(ArrayNode tools, String id, JsonNode result, Map<String, JsonNode> functions) {
+        if (result.hasNonNull("cache_control")) return null;
         ObjectNode output = nativeItem(tools, "tool_search_output", id);
         ArrayNode definitions = output.putArray("tools");
+        ArrayNode notes = tools.arrayNode();
+        boolean failed = result.path("is_error").asBoolean();
+        if (failed) addNote(notes, "[Tool execution failed]");
         Set<String> names = new HashSet<>();
-        for (JsonNode part : content) {
-            String name = ClaudeDeferredToolBridge.referenceName(part);
-            JsonNode definition = functions.get(name);
-            if (!"tool_reference".equals(part.path("type").asText()) || definition == null
-                    || NAME.equals(name) || part.hasNonNull("cache_control")) {
-                // A native search output can only carry definitions. Keep the whole function
-                // call/result pair to preserve other content and unresolvable references.
-                return null;
+        JsonNode content = result.path("content");
+        if (content.isTextual()) addNote(notes, content.textValue());
+        else if (content.isArray()) {
+            for (JsonNode part : content) {
+                if (part.hasNonNull("cache_control")) return null;
+                switch (part.path("type").asText()) {
+                    case "text" -> addNote(notes, part.path("text").asText());
+                    case "tool_reference" -> {
+                        String name = ClaudeDeferredToolBridge.referenceName(part);
+                        JsonNode definition = functions.get(name);
+                        if (!failed && definition != null && !NAME.equals(name) && names.add(name)) {
+                            definitions.add(definition.deepCopy());
+                        }
+                    }
+                    default -> { return null; }
+                }
             }
-            if (names.add(name)) {
-                definitions.add(definition.deepCopy());
-            }
-        }
-        return output;
+        } else if (!content.isNull() && !content.isMissingNode()) return null;
+        return new SearchResult(output, notes);
+    }
+
+    private static void addNote(ArrayNode notes, String text) {
+        if (!text.isEmpty()) notes.addObject().put("type", "input_text").put("text", text);
     }
 
     private static ObjectNode nativeItem(ArrayNode nodes, String type, String id) {

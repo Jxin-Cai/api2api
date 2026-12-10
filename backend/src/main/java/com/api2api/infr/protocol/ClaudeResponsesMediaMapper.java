@@ -105,7 +105,7 @@ final class ClaudeResponsesMediaMapper {
                 if (data.isBlank()) {
                     throw new ProtocolConversionException("CLAUDE_RESPONSES_IMAGE_DATA_REQUIRED");
                 }
-                image.put("image_url", toDataUri(mediaType, data));
+                image.put("image_url", toDataUri(mediaType.isBlank() ? DEFAULT_IMAGE_MEDIA_TYPE : mediaType, data));
             }
             default -> throw new ProtocolConversionException(
                     "CLAUDE_RESPONSES_UNSUPPORTED_IMAGE_SOURCE: " + sourceType);
