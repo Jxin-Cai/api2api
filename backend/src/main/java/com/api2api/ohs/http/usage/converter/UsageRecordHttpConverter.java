@@ -79,6 +79,7 @@ public abstract class UsageRecordHttpConverter {
 
     protected UsageRecordResponse toRecordResponse(UsageRecordView view, boolean adminView) {
         UsageRecordResponse response = toRecordResponse(view.getRecord());
+        if (!adminView) response.setErrorMessage(null);
         response.setUsername(view.getUsername());
         response.setApiCredentialName(view.getApiCredentialName());
         response.setProviderChannelId(adminView ? response.getProviderChannelId() : null);
@@ -100,7 +101,7 @@ public abstract class UsageRecordHttpConverter {
     @Mapping(target = "totalTokens", source = "tokenUsage.totalTokens")
     @Mapping(target = "actualTokens", source = "tokenUsage.actualTokens")
     @Mapping(target = "usageKnown", source = "tokenUsage.usageKnown")
-    @Mapping(target = "durationMillis", expression = "java(record.getDuration().millis())")
+    @Mapping(target = "durationMillis", expression = "java(record.isPending() ? null : record.getDuration().millis())")
     @Mapping(target = "firstTokenMillis", expression = "java(record.getFirstTokenMillis())")
     @Mapping(target = "clientIp", expression = "java(record.getClientIp())")
     @Mapping(target = "errorType", expression = "java(errorTypeValue(record))")

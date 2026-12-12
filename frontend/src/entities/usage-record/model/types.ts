@@ -43,3 +43,26 @@ export interface QueryAdminUsageRecordsRequest extends QueryMyUsageRecordsReques
 }
 
 export type QueryUsageRecordsRequest = QueryMyUsageRecordsRequest | QueryAdminUsageRecordsRequest;
+
+export type QualityDimension = 'MODEL' | 'CHANNEL';
+export interface QualityPoint {
+  bucket: string;
+  series: string;
+  requests: number;
+  successes: number;
+  ttftSamples: number;
+  tpotSamples: number;
+  avgDuration: number | null;
+  p95Duration: number | null;
+  avgTtft: number | null;
+  p95Ttft: number | null;
+  avgTpot: number | null;
+  p95Tpot: number | null;
+}
+
+export interface UsageQuality {
+  start: string;
+  end: string;
+  bucketSeconds: number;
+  points: QualityPoint[];
+}

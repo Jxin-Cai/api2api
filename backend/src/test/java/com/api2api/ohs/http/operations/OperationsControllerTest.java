@@ -70,7 +70,7 @@ class OperationsControllerTest {
         Instant now = Instant.parse("2026-09-05T10:00:00Z");
         when(operations.traffic(UserAccountId.of(1L), ZoneId.of("UTC"))).thenReturn(
                 new OperationsApplicationService.TrafficSnapshot(now, "UTC", List.of(),
-                        List.of(new ChannelLatencyRanking(1, ProviderChannelId.of(2L), ProviderChannelName.of("test-channel"), 500, 250, 100, 50, 3))));
+                        List.of(new ChannelLatencyRanking(1, ProviderChannelId.of(2L), ProviderChannelName.of("test-channel"), 500, 250, 100L, 50L, 3))));
         // Act / Assert
         mvc.perform(get("/api/admin/operations/traffic").session(session).param("zoneId", "UTC"))
                 .andExpect(jsonPath("$.data.dailySlowestChannels[0].providerChannelId").value(2));

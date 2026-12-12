@@ -1,5 +1,5 @@
 import { Button, DatePicker, Input, Select, Space } from 'antd';
-import type { Dayjs } from 'dayjs';
+import dayjs, { type Dayjs } from 'dayjs';
 import { useMemo } from 'react';
 
 import { useApiCredentials } from '@entities/api-credential';
@@ -87,6 +87,7 @@ export function UsageRecordFilterBar({ scope, filters, onFilterChange, onFilters
         onChange={(value: string | undefined): void => onFilterChange('protocolType', value)}
       />
       <DatePicker.RangePicker
+        value={filters.startTime && filters.endTime ? [dayjs(filters.startTime), dayjs(filters.endTime)] : null}
         showTime
         disabled={disabled}
         onChange={(values: [Dayjs | null, Dayjs | null] | null): void => {

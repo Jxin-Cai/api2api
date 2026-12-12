@@ -12,6 +12,7 @@ export const USAGE_RECORDS_QUERY_KEY = 'usageRecords';
 
 export interface UseUsageRecordsParams {
   scope: UsageScope;
+  enabled?: boolean;
   filters: QueryMyUsageRecordsRequest | QueryAdminUsageRecordsRequest;
 }
 
@@ -19,7 +20,9 @@ export function useUsageRecords(
   params: UseUsageRecordsParams
 ): UseQueryResult<UsageRecordPageResponse> {
   return useQuery({
+    enabled: params.enabled,
     queryKey: [USAGE_RECORDS_QUERY_KEY, params.scope, params.filters],
+    refetchInterval: (query) => query.state.data?.records.some((row) => row.status === 'PENDING') ? 5000 : false,
     queryFn: async (): Promise<UsageRecordPageResponse> => {
       const response = params.scope === 'admin'
         ? await queryAdminUsageRecords(params.filters as QueryAdminUsageRecordsRequest)

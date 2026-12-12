@@ -18,7 +18,8 @@ interface SlowestChannelTableProps {
 
 /** 将毫秒格式化为可读耗时：<1s 显示 ms，否则显示秒（保留 1 位小数） */
 export function formatDurationMillis(millis: number | undefined): string {
-  const value = Number(millis ?? 0);
+  if (millis == null) return '-';
+  const value = Number(millis);
   if (!Number.isFinite(value) || value < 0) {
     return '-';
   }

@@ -19,8 +19,8 @@ import lombok.Builder;
  * <p>A record begins in the {@link UsageRecordStatus#PENDING} state when a token reservation is
  * written atomically with the quota check (see {@link #reserve}). After the invocation completes it
  * transitions to {@link UsageRecordStatus#SUCCESS} or {@link UsageRecordStatus#FAILED} via an
- * in-place update; if the request fails without billable usage the reservation is deleted
- * (cancelled) so quota is immediately freed.
+ * in-place update. Failures replace the reservation with zero tokens so that the quota is
+ * immediately freed while the outcome remains queryable.
  */
 public final class UsageRecord {
 
@@ -120,7 +120,7 @@ public final class UsageRecord {
                 result.upstreamModel(),
                 nonNullInvocation.requestProtocol(),
                 result.upstreamProtocol(),
-                providerChannelIdOf(result),
+                providerChannelIdOf(nonNullInvocation),
                 status,
                 UsageTokenBreakdown.fromUnified(result.usage()),
                 result.streaming(),
@@ -202,11 +202,18 @@ public final class UsageRecord {
         };
     }
 
-    private static ProviderChannelId providerChannelIdOf(GatewayInvocationResult result) {
-        if (result.finalCandidate() == null) {
-            return null;
-        }
-        return result.finalCandidate().providerChannelId();
+    private static ProviderChannelId providerChannelIdOf(GatewayInvocation invocation) {
+        if (invocation.result().finalCandidate() != null) return invocation.result().finalCandidate().providerChannelId();
+        var attempts = invocation.attempts();
+        return attempts.isEmpty() ? null : attempts.get(attempts.size() - 1).candidate().providerChannelId();
+    }
+
+    /** Mean interval after the first output token. Unknown samples must not become zeroes. */
+    public Double getTpotMillis() {
+        if (status != UsageRecordStatus.SUCCESS || !streaming || !tokenUsage.usageKnown()
+                || tokenUsage.outputTokens() <= 1 || firstTokenMillis == null
+                || firstTokenMillis < 0 || firstTokenMillis > duration.millis()) return null;
+        return (double) (duration.millis() - firstTokenMillis) / (tokenUsage.outputTokens() - 1);
     }
 
     private void validateStatusInvariant() {

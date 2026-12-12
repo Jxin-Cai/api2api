@@ -181,15 +181,17 @@ class ResponsesImageRoutingTest {
     }
 
     @Test
-    void test_cancels_reservation_when_image_stream_is_truncated() throws Exception {
+    void test_records_unbilled_failure_when_image_stream_is_truncated() throws Exception {
         // Arrange
         when(upstream.openStream(any(), anyString(), any())).thenReturn(ProviderStreamingResponse.of(
                 ProtocolType.OPENAI_IMAGES, 200, Map.of(), new ByteArrayInputStream("data: {}\n\n".getBytes(StandardCharsets.UTF_8))));
         // Act
         ((StreamingResponseBody) invoke(true)).writeTo(new ByteArrayOutputStream());
         // Assert
-        verify(usage).cancelReservation(any());
-        verify(usage, never()).update(any());
+        ArgumentCaptor<UsageRecord> record = ArgumentCaptor.forClass(UsageRecord.class);
+        verify(usage).update(record.capture());
+        assertThat(record.getValue().status()).isEqualTo(com.api2api.domain.usage.model.UsageRecordStatus.FAILED);
+        assertThat(record.getValue().totalTokens()).isZero();
     }
 
     @Test
@@ -238,7 +240,9 @@ class ResponsesImageRoutingTest {
         invoke(false, 503);
         // Assert
         verifyNoInteractions(upstream);
-        verify(usage).cancelReservation(any());
+        ArgumentCaptor<UsageRecord> record = ArgumentCaptor.forClass(UsageRecord.class);
+        verify(usage).update(record.capture());
+        assertThat(record.getValue().status()).isEqualTo(com.api2api.domain.usage.model.UsageRecordStatus.FAILED);
     }
 
     @Test

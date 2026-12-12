@@ -18,6 +18,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RequestParam;
+import com.api2api.domain.usage.model.UsageQuality;
+import java.time.Instant;
+import java.time.Duration;
 
 /**
  * Controller for usage record queries (frontend and admin).
@@ -56,5 +60,24 @@ public class UsageRecordController {
         QueryAdminUsageRecordsCommand command = usageRecordHttpConverter.toQueryAdminCommand(queryRequest, operatorUserId);
         PagedUsageRecordViews pagedRecords = usageQueryApplicationService.queryAdminUsageRecords(command);
         return ApiResponse.success(usageRecordHttpConverter.toPageResponse(pagedRecords, true));
+    }
+
+    @GetMapping("/api/usage-records/quality")
+    public ApiResponse<UsageQuality> myQuality(@Valid QueryMyUsageRecordsRequest query, HttpServletRequest request) {
+        if (query.getStartInclusive() == null) query.setStartInclusive(defaultQualityStart(query.getEndExclusive()));
+        return ApiResponse.success(usageQueryApplicationService.queryMyQuality(usageRecordHttpConverter.toQueryMyCommand(
+                query, currentUserContextResolver.resolveCurrentUserId(request))));
+    }
+
+    @GetMapping("/api/admin/usage-records/quality")
+    public ApiResponse<UsageQuality> adminQuality(@Valid QueryAdminUsageRecordsRequest query,
+            @RequestParam(defaultValue = "MODEL") UsageQuality.Dimension dimension, HttpServletRequest request) {
+        if (query.getStartInclusive() == null) query.setStartInclusive(defaultQualityStart(query.getEndExclusive()));
+        return ApiResponse.success(usageQueryApplicationService.queryAdminQuality(usageRecordHttpConverter.toQueryAdminCommand(
+                query, currentUserContextResolver.resolveOperatorUserId(request)), dimension));
+    }
+
+    private Instant defaultQualityStart(Instant end) {
+        return (end == null ? Instant.now() : end).minus(Duration.ofDays(1));
     }
 }

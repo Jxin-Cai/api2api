@@ -4,6 +4,7 @@ import type { UsagePageSize } from '@shared/types/table';
 
 import type {
   QueryAdminUsageRecordsRequest,
+  QualityDimension, UsageQuality, UsageScope,
   QueryMyUsageRecordsRequest,
   QueryUsageRecordsRequest,
   UsageRecordPageResponse,
@@ -108,4 +109,11 @@ export async function queryAdminUsageRecords(
   params: QueryAdminUsageRecordsRequest
 ): Promise<ApiResponse<UsageRecordPageResponse>> {
   return queryUsageRecords('/api/admin/usage-records', params);
+}
+
+export async function queryQuality(scope: UsageScope, filters: QueryUsageRecordsRequest, dimension: QualityDimension) {
+  const path = scope === 'admin' ? '/api/admin/usage-records/quality' : '/api/usage-records/quality';
+  const { page, size, ...params } = toBackendParams(filters);
+  const response = await apiClient.get<UsageQuality>(path, { ...params, dimension });
+  return response.data;
 }

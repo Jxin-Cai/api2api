@@ -17,6 +17,19 @@ class StreamingPassthroughUsageExtractorTest {
             new StreamingPassthroughUsageExtractor(new ObjectMapper());
 
     @Test
+    void test_extracts_usage_when_response_has_no_event_line() throws IOException {
+        String frame = """
+                data: {"type":"response.completed","response":{"usage":{"input_tokens":5,"output_tokens":12}}}
+
+                """;
+
+        UnifiedTokenUsage usage = extractor.transferAndExtract(new ByteArrayInputStream(frame.getBytes(StandardCharsets.UTF_8)),
+                new ByteArrayOutputStream(), ProtocolType.OPENAI_RESPONSES);
+
+        assertThat(usage.outputTokens()).isEqualTo(12);
+    }
+
+    @Test
     void test_flushesCompletedEvent_when_upstreamEventArrives() throws IOException {
         // Arrange
         String upstream = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";

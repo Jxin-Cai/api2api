@@ -1,5 +1,6 @@
 package com.api2api.domain.usage.repository;
 
+import com.api2api.domain.usage.model.UsageQuality;
 import com.api2api.domain.credential.model.ApiCredentialId;
 import com.api2api.domain.credential.model.ModelGroupId;
 import com.api2api.domain.credential.model.ModelName;
@@ -116,4 +117,6 @@ public interface UsageRecordRepository {
      * @return filtered token detail total
      */
     UsageTokenBreakdown sumTokens(UsageRecordFilter filter);
+
+    UsageQuality quality(UsageRecordFilter filter, UsageQuality.Dimension dimension);
 }

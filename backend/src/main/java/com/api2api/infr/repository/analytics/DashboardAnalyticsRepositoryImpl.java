@@ -489,7 +489,7 @@ public class DashboardAnalyticsRepositoryImpl implements DashboardAnalyticsRepos
                 rs.getString("provider_channel_name"),
                 rs.getLong("max_duration_millis"),
                 rs.getBigDecimal("avg_duration_millis"),
-                rs.getLong("max_first_token_millis"),
+                rs.getObject("max_first_token_millis", Long.class),
                 rs.getBigDecimal("avg_first_token_millis"),
                 rs.getLong("request_count")
         ));
@@ -503,7 +503,7 @@ public class DashboardAnalyticsRepositoryImpl implements DashboardAnalyticsRepos
                     row.maxDurationMillis(),
                     row.avgDurationMillis().setScale(0, RoundingMode.HALF_UP).longValue(),
                     row.maxFirstTokenMillis(),
-                    row.avgFirstTokenMillis() == null ? 0 : row.avgFirstTokenMillis().setScale(0, RoundingMode.HALF_UP).longValue(),
+                    row.avgFirstTokenMillis() == null ? null : row.avgFirstTokenMillis().setScale(0, RoundingMode.HALF_UP).longValue(),
                     row.requestCount()
             ));
         }
@@ -649,7 +649,7 @@ public class DashboardAnalyticsRepositoryImpl implements DashboardAnalyticsRepos
             String providerChannelName,
             long maxDurationMillis,
             BigDecimal avgDurationMillis,
-            long maxFirstTokenMillis,
+            Long maxFirstTokenMillis,
             BigDecimal avgFirstTokenMillis,
             long requestCount
     ) {

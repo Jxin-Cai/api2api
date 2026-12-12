@@ -1,5 +1,6 @@
 package com.api2api.infr.repository.usage.mapper;
 
+import com.api2api.domain.usage.model.UsageQuality;
 import static com.api2api.infr.repository.common.JdbcTimestampSupport.instant;
 import static com.api2api.infr.repository.common.JdbcTimestampSupport.timestamp;
 import static com.api2api.infr.repository.common.UsageTokenSqlFragments.ACTUAL_TOKENS_SQL;
@@ -305,4 +306,44 @@ public class JdbcUsageRecordMapper implements UsageRecordMapper {
         return rs.wasNull() ? null : value;
     }
 
+    @Override
+    public List<UsageQuality.Point> quality(UsageRecordQueryPO query, UsageQuality.Dimension dimension, int seconds) {
+        MapSqlParameterSource params = new MapSqlParameterSource("seconds", seconds);
+        String where = whereClause(query, params);
+        boolean channels = dimension == UsageQuality.Dimension.CHANNEL;
+        String key = channels ? "provider_channel_id" : "requested_model";
+        String label = channels ? "COALESCE(c.name, '渠道') || ' #' || b.series" : "b.series";
+        // Rank the aggregated series, never the paginated rows. Failures count only toward availability.
+        String sql = """
+                WITH samples AS (
+                    SELECT date_bin(:seconds * INTERVAL '1 second', started_at, TIMESTAMPTZ '2000-01-01 00:00+08') AS bucket,
+                           %s AS series, status = 'SUCCESS' AS success,
+                           CASE WHEN status = 'SUCCESS' THEN duration_millis END AS duration,
+                           CASE WHEN status = 'SUCCESS' AND streaming AND first_token_millis BETWEEN 0 AND duration_millis
+                                THEN first_token_millis END AS ttft, usage_known, output_tokens
+                    FROM usage_records %s AND status IN ('SUCCESS', 'FAILED') AND %s IS NOT NULL
+                ), metrics AS (
+                    SELECT *, CASE WHEN usage_known AND output_tokens > 1
+                                   THEN (duration - ttft) * 1.0 / (output_tokens - 1) END AS tpot
+                    FROM samples
+                ), buckets AS (
+                    SELECT bucket, series, COUNT(*) AS requests, COUNT(*) FILTER (WHERE success) AS successes,
+                           COUNT(ttft) AS ttft_samples, COUNT(tpot) AS tpot_samples,
+                           CAST(AVG(duration) AS double precision) AS avg_duration, percentile_cont(0.95) WITHIN GROUP (ORDER BY duration) AS p95_duration,
+                           CAST(AVG(ttft) AS double precision) AS avg_ttft, percentile_cont(0.95) WITHIN GROUP (ORDER BY ttft) AS p95_ttft,
+                           CAST(AVG(tpot) AS double precision) AS avg_tpot, percentile_cont(0.95) WITHIN GROUP (ORDER BY tpot) AS p95_tpot
+                    FROM metrics GROUP BY bucket, series
+                ), top_series AS (
+                    SELECT series FROM buckets GROUP BY series ORDER BY SUM(requests) DESC, series LIMIT 5
+                )
+                SELECT b.*, %s AS label FROM buckets b JOIN top_series USING (series) %s
+                ORDER BY b.bucket, b.series
+                """.formatted(key, where, key, label, channels ? "LEFT JOIN provider_channels c ON c.id = b.series" : "");
+        return jdbcTemplate.query(sql, params, (rs, n) -> new UsageQuality.Point(
+                instant(rs, "bucket"), rs.getString("label"), rs.getLong("requests"), rs.getLong("successes"),
+                rs.getLong("ttft_samples"), rs.getLong("tpot_samples"),
+                rs.getObject("avg_duration", Double.class), rs.getObject("p95_duration", Double.class),
+                rs.getObject("avg_ttft", Double.class), rs.getObject("p95_ttft", Double.class),
+                rs.getObject("avg_tpot", Double.class), rs.getObject("p95_tpot", Double.class)));
+    }
 }

@@ -1,5 +1,6 @@
 package com.api2api.infr.repository.usage.mapper;
 
+import com.api2api.domain.usage.model.UsageQuality;
 import com.api2api.infr.repository.usage.po.ModelGroupModelUsagePO;
 import com.api2api.infr.repository.usage.po.UsageRecordPO;
 import com.api2api.infr.repository.usage.po.UsageRecordQueryPO;
@@ -21,4 +22,6 @@ public interface UsageRecordMapper {
     BigDecimal sumActualTokensByModelGroupAndModel(Long modelGroupId, String requestedModel, Instant startInclusive, Instant endExclusive);
     List<ModelGroupModelUsagePO> sumActualTokensByOwnerGroupedByModel(Long ownerUserId, Instant startInclusive, Instant endExclusive);
     UsageTokenSummaryPO sumTokensByFilter(UsageRecordQueryPO query);
+
+    List<UsageQuality.Point> quality(UsageRecordQueryPO query, UsageQuality.Dimension dimension, int seconds);
 }

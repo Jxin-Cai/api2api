@@ -41,7 +41,46 @@ class UsageRecordTest {
                 .hasMessage("Ended time must not be before started time");
     }
 
+    @Test
+    void test_excludes_first_token_when_calculating_tpot() {
+        UsageRecord record = streamingRecord(250L, UsageTokenBreakdown.known(1, 81, 0, 0));
+
+        Double tpot = record.getTpotMillis();
+
+        assertThat(tpot).isEqualTo(12.5);
+    }
+
+    @Test
+    void test_omits_tpot_when_output_is_one_token() {
+        UsageRecord record = streamingRecord(250L, UsageTokenBreakdown.known(1, 1, 0, 0));
+
+        assertThat(record.getTpotMillis()).isNull();
+    }
+
+    @Test
+    void test_omits_tpot_when_usage_is_unknown() {
+        UsageRecord record = streamingRecord(250L, UsageTokenBreakdown.unknown());
+
+        assertThat(record.getTpotMillis()).isNull();
+    }
+
+    @Test
+    void test_omits_tpot_when_ttft_is_unavailable() {
+        UsageRecord record = streamingRecord(null, UsageTokenBreakdown.known(1, 81, 0, 0));
+
+        assertThat(record.getTpotMillis()).isNull();
+    }
+
+    private UsageRecord streamingRecord(Long firstToken, UsageTokenBreakdown usage) {
+        return builder(UsageDuration.between(STARTED_AT, ENDED_AT), ENDED_AT)
+                .firstTokenMillis(firstToken).tokenUsage(usage).streaming(true).build();
+    }
+
     private UsageRecord usageRecord(UsageDuration duration, Instant endedAt) {
+        return builder(duration, endedAt).build();
+    }
+
+    private UsageRecord.Rehydrator builder(UsageDuration duration, Instant endedAt) {
         return UsageRecord.rehydrate()
                 .id(UsageRecordId.of(1L))
                 .requestId(GatewayRequestId.of("request-1"))
@@ -61,7 +100,6 @@ class UsageRecordTest {
                 .endedAt(endedAt)
                 .duration(duration)
                 .errorDiagnostic(null)
-                .createdAt(CREATED_AT)
-                .build();
+                .createdAt(CREATED_AT);
     }
 }

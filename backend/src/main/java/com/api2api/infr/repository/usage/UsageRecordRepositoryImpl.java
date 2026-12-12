@@ -1,5 +1,6 @@
 package com.api2api.infr.repository.usage;
 
+import com.api2api.domain.usage.model.UsageQuality;
 import com.api2api.domain.credential.model.ApiCredentialId;
 import com.api2api.domain.credential.model.ModelGroupId;
 import com.api2api.domain.credential.model.ModelName;
@@ -14,6 +15,7 @@ import com.api2api.domain.usage.model.UsageTimeRange;
 import com.api2api.domain.usage.model.UsageTokenBreakdown;
 import com.api2api.domain.usage.repository.UsageRecordRepository;
 import com.api2api.domain.user.model.UserAccountId;
+import com.api2api.domain.user.model.UserRole;
 import com.api2api.infr.repository.usage.converter.UsageRecordPersistenceConverter;
 import com.api2api.infr.repository.usage.mapper.UsageRecordMapper;
 import com.api2api.infr.repository.usage.po.UsageRecordQueryPO;
@@ -117,5 +119,15 @@ public class UsageRecordRepositoryImpl implements UsageRecordRepository {
     public UsageTokenBreakdown sumTokens(UsageRecordFilter filter) {
         Objects.requireNonNull(filter, "UsageRecordFilter must not be null");
         return converter.toTokenBreakdown(mapper.sumTokensByFilter(converter.toQueryPO(filter)));
+    }
+
+    @Override
+    public UsageQuality quality(UsageRecordFilter filter, UsageQuality.Dimension dimension) {
+        if (dimension == UsageQuality.Dimension.CHANNEL && filter.viewerRole() != UserRole.ADMIN) {
+            throw new IllegalArgumentException("Channel quality is restricted to administrators");
+        }
+        int seconds = UsageQuality.bucketSeconds(filter.timeRange());
+        return new UsageQuality(filter.timeRange().startInclusive(), filter.timeRange().endExclusive(), seconds,
+                mapper.quality(converter.toQueryPO(filter), dimension, seconds));
     }
 }

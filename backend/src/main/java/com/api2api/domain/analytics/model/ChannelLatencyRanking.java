@@ -13,8 +13,8 @@ public record ChannelLatencyRanking(
         ProviderChannelName providerChannelName,
         long maxDurationMillis,
         long avgDurationMillis,
-        long maxFirstTokenMillis,
-        long avgFirstTokenMillis,
+        Long maxFirstTokenMillis,
+        Long avgFirstTokenMillis,
         long requestCount
 ) {
 
@@ -52,9 +52,9 @@ public record ChannelLatencyRanking(
         return avgDurationMillis;
     }
 
-    public long getMaxFirstTokenMillis() { return maxFirstTokenMillis; }
+    public Long getMaxFirstTokenMillis() { return maxFirstTokenMillis; }
 
-    public long getAvgFirstTokenMillis() { return avgFirstTokenMillis; }
+    public Long getAvgFirstTokenMillis() { return avgFirstTokenMillis; }
 
     public long getRequestCount() {
         return requestCount;

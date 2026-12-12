@@ -10,10 +10,8 @@ import com.api2api.domain.credential.model.ApiCredential;
 import com.api2api.domain.credential.model.ModelGroupId;
 import com.api2api.domain.credential.repository.ApiCredentialRepository;
 import com.api2api.domain.gateway.model.GatewayInvocation;
-import com.api2api.domain.gateway.model.GatewayInvocationResult;
 import com.api2api.domain.gateway.model.InvocationError;
 import com.api2api.domain.gateway.model.InvocationErrorType;
-import com.api2api.domain.gateway.model.InvocationStatus;
 import com.api2api.domain.gateway.service.GatewayInvocationService;
 import com.api2api.domain.protocol.model.ConversionPayload;
 import com.api2api.domain.protocol.model.ConversionRequirement;
@@ -183,6 +181,10 @@ public class GatewayInvocationApplicationService {
         return GatewayStreamingInvocation.failed(invocation, command.getUsageRecordId(), lastUpstreamMetadata);
     }
 
+    public void markFirstToken(GatewayStreamingInvocation stream) {
+        stream.invocation().markFirstToken(clock.instant());
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void completeStreamingSuccess(GatewayStreamingInvocation streamingInvocation) {
         completeStreamingSuccess(streamingInvocation, UnifiedTokenUsage.unknown());
@@ -236,6 +238,10 @@ public class GatewayInvocationApplicationService {
                 finalUsage.usageKnown(),
                 finalUsage.usageKnown() ? finalUsage.totalTokens() : null
         );
+        if (!finalUsage.usageKnown() || finalUsage.totalTokens() == 0) {
+            usageRecordRepository.cancelReservation(streamingInvocation.usageRecordId());
+            return;
+        }
         appendUsageRecord(streamingInvocation.usageRecordId(), invocation);
     }
 
@@ -316,25 +322,9 @@ public class GatewayInvocationApplicationService {
     public void appendUsageRecord(UsageRecordId usageRecordId, GatewayInvocation invocation) {
         Objects.requireNonNull(usageRecordId, "Usage record id must not be null");
         Objects.requireNonNull(invocation, "Gateway invocation must not be null");
-        if (!hasBillableSuccessfulUsage(invocation)) {
-            // No billable usage — cancel a PENDING reservation when one was written
-            usageRecordRepository.cancelReservation(usageRecordId);
-            return;
-        }
-        UsageRecord usageRecord = UsageRecord.fromInvocation(usageRecordId, invocation, Instant.now(clock));
-        usageRecordRepository.update(usageRecord);
-    }
-
-    private boolean hasBillableSuccessfulUsage(GatewayInvocation invocation) {
-        if (!invocation.isTerminal()) {
-            return false;
-        }
-        GatewayInvocationResult result = invocation.result();
-        if (result == null || result.status() != InvocationStatus.SUCCESS) {
-            return false;
-        }
-        UnifiedTokenUsage usage = result.usage();
-        return usage != null && usage.usageKnown() && usage.totalTokens() > 0;
+        // Replace the reservation even on failure or missing usage. Zero tokens release the
+        // reserved quota while preserving the latency and availability sample.
+        usageRecordRepository.update(UsageRecord.fromInvocation(usageRecordId, invocation, clock.instant()));
     }
 
     public record AuthenticatedInvocation(GatewayInvocation invocation, ModelGroupId modelGroupId) {}

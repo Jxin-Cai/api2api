@@ -51,8 +51,19 @@ export function UsageRecordTable({ records, scope, loading = false, pagination, 
         <span title="鼠标悬停查看 Token 明细" className="usage-token-value"><Typography.Text className="mono-number" underline>{formatTokenThousands(record.tokens)}</Typography.Text></span>
       </Tooltip>
     ) },
-    { title: '首字耗时', dataIndex: 'firstTokenMillis', key: 'firstTokenMillis', align: 'right', width: 110, render: (value: number | undefined): string => value == null ? '-' : `${value} ms` },
-    { title: '总耗时', dataIndex: 'durationMillis', key: 'durationMillis', align: 'right', width: 110, render: (value: number | undefined): string => value == null ? '-' : `${value} ms` },
+    {
+      title: <Tooltip title="TTFT · 从请求开始到首个非空文本、推理或工具参数增量">首字耗时</Tooltip>,
+      key: 'firstTokenMillis', align: 'right', width: 116,
+      render: (_, row) => row.firstTokenMillis != null ? `${row.firstTokenMillis} ms`
+        : <Tooltip title={row.streaming === false ? '非流式请求无法测量首字' : '尚未观测到输出增量'}>—</Tooltip>,
+    },
+    {
+      title: <Tooltip title="TPOT · (总耗时 − 首字耗时) ÷ (输出 Token 数 − 1)，仅统计成功且输出至少两个 Token 的流式请求">TPOT</Tooltip>,
+      key: 'tpotMillis', align: 'right', width: 116,
+      render: (_, row) => row.tpotMillis == null ? '—' : `${row.tpotMillis.toFixed(2)} ms`,
+    },
+    { title: '总耗时', key: 'durationMillis', align: 'right', width: 120,
+      render: (_, row) => row.status === 'PENDING' || row.durationMillis == null ? '—' : `${row.durationMillis} ms` },
     { title: '状态', dataIndex: 'status', key: 'status', width: 120, render: (value: string | undefined): ReactElement => <UsageRecordStatusTag status={value ?? 'SUCCESS'} /> },
   ];
 
@@ -71,7 +82,7 @@ export function UsageRecordTable({ records, scope, loading = false, pagination, 
       dataSource={records}
       locale={{ emptyText: <Empty description={USAGE_EMPTY_TEXT} /> }}
       pagination={buildTablePagination(pagination, onPageChange, showSizeChanger)}
-      scroll={{ x: scope === 'admin' ? 1660 : 1420 }}
+      scroll={{ x: scope === 'admin' ? 1800 : 1500 }}
       expandable={scope === 'admin' ? {
         expandedRowKeys,
         onExpandedRowsChange: (keys: readonly React.Key[]): void => setExpandedRowKeys([...keys]),

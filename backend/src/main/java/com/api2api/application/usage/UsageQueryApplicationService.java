@@ -12,6 +12,7 @@ import com.api2api.domain.credential.repository.ApiCredentialRepository;
 import com.api2api.domain.usage.model.PageRequestSpec;
 import com.api2api.domain.usage.model.PagedUsageRecords;
 import com.api2api.domain.usage.model.UsageRecord;
+import com.api2api.domain.usage.model.UsageQuality;
 import com.api2api.domain.usage.model.UsageRecordFilter;
 import com.api2api.domain.usage.model.UsageTimeRange;
 import com.api2api.domain.usage.repository.UsageRecordRepository;
@@ -43,6 +44,18 @@ public class UsageQueryApplicationService {
 
     @Transactional(readOnly = true, rollbackFor = Exception.class)
     public PagedUsageRecordViews queryMyUsageRecords(QueryMyUsageRecordsCommand command) {
+        UsageRecordFilter filter = authorizedFilter(command);
+        PageRequestSpec pageRequest = PageRequestSpec.of(command.getPage(), command.getSize());
+        PagedUsageRecords page = usageRecordRepository.query(filter, pageRequest);
+        return PagedUsageRecordViews.of(toViews(page.getRecords(), false), page);
+    }
+
+    @Transactional(readOnly = true)
+    public UsageQuality queryMyQuality(QueryMyUsageRecordsCommand command) {
+        return usageRecordRepository.quality(authorizedFilter(command), UsageQuality.Dimension.MODEL);
+    }
+
+    private UsageRecordFilter authorizedFilter(QueryMyUsageRecordsCommand command) {
         UserAccount currentUser = userAccountRepository.findById(command.getCurrentUserId())
                 .orElseThrow(() -> new BusinessException("USER_NOT_FOUND"));
         currentUser.assertCanAccess(AccessScope.USER_PORTAL);
@@ -57,20 +70,29 @@ public class UsageQueryApplicationService {
                 command.getStartInclusive(),
                 command.getEndExclusive()
         );
-        PageRequestSpec pageRequest = PageRequestSpec.of(command.getPage(), command.getSize());
-        UsageRecordFilter filter = UsageRecordFilter.forUserPortal(
+        return UsageRecordFilter.forUserPortal(
                 command.getCurrentUserId(),
                 command.getApiCredentialId(),
                 command.getRequestedModel(),
                 command.getRequestProtocol(),
                 timeRange
         );
-        PagedUsageRecords page = usageRecordRepository.query(filter, pageRequest);
-        return PagedUsageRecordViews.of(toViews(page.getRecords(), false), page);
     }
 
     @Transactional(readOnly = true, rollbackFor = Exception.class)
     public PagedUsageRecordViews queryAdminUsageRecords(QueryAdminUsageRecordsCommand command) {
+        UsageRecordFilter filter = authorizedFilter(command);
+        PageRequestSpec pageRequest = PageRequestSpec.of(command.getPage(), command.getSize());
+        PagedUsageRecords page = usageRecordRepository.query(filter, pageRequest);
+        return PagedUsageRecordViews.of(toViews(page.getRecords(), true), page);
+    }
+
+    @Transactional(readOnly = true)
+    public UsageQuality queryAdminQuality(QueryAdminUsageRecordsCommand command, UsageQuality.Dimension dimension) {
+        return usageRecordRepository.quality(authorizedFilter(command), dimension);
+    }
+
+    private UsageRecordFilter authorizedFilter(QueryAdminUsageRecordsCommand command) {
         UserAccount operator = userAccountRepository.findById(command.getOperatorUserId())
                 .orElseThrow(() -> new BusinessException("OPERATOR_NOT_FOUND"));
         operator.assertCanAccess(AccessScope.ADMIN_BACKOFFICE);
@@ -79,8 +101,7 @@ public class UsageQueryApplicationService {
                 command.getStartInclusive(),
                 command.getEndExclusive()
         );
-        PageRequestSpec pageRequest = PageRequestSpec.of(command.getPage(), command.getSize());
-        UsageRecordFilter filter = UsageRecordFilter.of(
+        return UsageRecordFilter.of(
                 command.getUserAccountId(),
                 command.getApiCredentialId(),
                 command.getRequestedModel(),
@@ -89,9 +110,6 @@ public class UsageQueryApplicationService {
                 timeRange,
                 UserRole.ADMIN
         );
-
-        PagedUsageRecords page = usageRecordRepository.query(filter, pageRequest);
-        return PagedUsageRecordViews.of(toViews(page.getRecords(), true), page);
     }
 
     private List<UsageRecordView> toViews(List<UsageRecord> records, boolean adminView) {

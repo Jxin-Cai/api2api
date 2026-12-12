@@ -46,5 +46,6 @@ public class UsageRecordResponse {
     private Instant createdAt;
     private Long durationMillis;
     private Long firstTokenMillis;
+    private Double tpotMillis;
     private String clientIp;
 }

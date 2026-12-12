@@ -29,6 +29,16 @@ class UsageRecordHttpConverterTest {
     private final UsageRecordHttpConverter converter = Mappers.getMapper(UsageRecordHttpConverter.class);
 
     @Test
+    void test_includes_stream_timings_when_rendering_usage_records() {
+        PagedUsageRecordViews page = pageWith(successfulRecord());
+
+        var row = converter.toPageResponse(page, false).getRecords().get(0);
+
+        assertThat(row.getFirstTokenMillis()).isEqualTo(8L);
+        assertThat(row.getTpotMillis()).isEqualTo(992.0);
+    }
+
+    @Test
     void test_hides_provider_channel_when_rendering_user_usage_records() {
         PagedUsageRecordViews page = pageWith(successfulRecord());
 
@@ -96,7 +106,7 @@ class UsageRecordHttpConverterTest {
                 .providerChannelId(ProviderChannelId.of(7L))
                 .status(UsageRecordStatus.SUCCESS)
                 .tokenUsage(UsageTokenBreakdown.known(1L, 2L, 0L, 0L))
-                .streaming(false)
+                .streaming(true)
                 .startedAt(STARTED_AT)
                 .endedAt(ENDED_AT)
                 .duration(UsageDuration.between(STARTED_AT, ENDED_AT))

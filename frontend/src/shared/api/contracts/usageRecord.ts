@@ -30,6 +30,7 @@ export interface UsageRecordBackendResponse {
   createdAt?: string | number;
   durationMillis?: number;
   firstTokenMillis?: number;
+  tpotMillis?: number;
   clientIp?: string;
 }
 
@@ -59,6 +60,7 @@ export interface UsageRecordResponse {
   cacheCreationInputTokens?: number;
   cacheReadInputTokens?: number;
   usageKnown?: boolean;
+  streaming?: boolean;
   status?: string;
   providerChannelId?: string;
   providerChannel?: string;
@@ -67,6 +69,7 @@ export interface UsageRecordResponse {
   createdAt: string | number;
   durationMillis?: number;
   firstTokenMillis?: number;
+  tpotMillis?: number;
   clientIp?: string;
 }
 
@@ -118,6 +121,8 @@ export function toUsageRecordResponse(record: UsageRecordBackendResponse): Usage
     createdAt: record.createdAt ?? record.startedAt ?? '-',
     durationMillis: record.durationMillis,
     firstTokenMillis: record.firstTokenMillis,
+    tpotMillis: record.tpotMillis,
+    streaming: record.streaming,
     clientIp: record.clientIp,
   };
 }

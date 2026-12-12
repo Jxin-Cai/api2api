@@ -117,8 +117,9 @@ public class StreamingPassthroughUsageExtractor implements StreamingPassthroughP
                 terminalEventSeen |= terminalEvents.contains(currentEvent);
             } else if (line.startsWith("data:")) {
                 String data = line.substring(5).trim();
-                terminalEventSeen |= isTerminalData(data, terminalEvents);
-                if (currentEvent != null && usageEvents.contains(currentEvent)
+                String type = currentEvent == null ? dataType(data) : currentEvent;
+                terminalEventSeen |= terminalEvents.contains(type);
+                if (usageEvents.contains(type)
                         && !data.isEmpty() && !"[DONE]".equals(data)) {
                     usage = extractor.apply(data, usage);
                 }
@@ -137,14 +138,12 @@ public class StreamingPassthroughUsageExtractor implements StreamingPassthroughP
      * optional {@code event:} line. SSE permits it, and treating those streams as truncated would
      * abort otherwise complete responses.
      */
-    private boolean isTerminalData(String data, Set<String> terminalEvents) {
-        if (data.isEmpty() || "[DONE]".equals(data)) {
-            return false;
-        }
+    private String dataType(String data) {
+        if (!data.startsWith("{")) return "";
         try {
-            return terminalEvents.contains(objectMapper.readTree(data).path("type").asText(""));
+            return objectMapper.readTree(data).path("type").asText("");
         } catch (com.fasterxml.jackson.core.JsonProcessingException notJson) {
-            return false;
+            return "";
         }
     }
 
