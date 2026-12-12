@@ -20,6 +20,7 @@ import com.api2api.domain.channel.model.ProviderHost;
 import com.api2api.domain.channel.model.ProviderKeyRef;
 import com.api2api.domain.channel.model.RoutePriority;
 import com.api2api.domain.channel.repository.ProviderChannelRepository;
+import com.api2api.domain.credential.model.BlockedModels;
 import com.api2api.domain.credential.model.ModelName;
 import com.api2api.domain.protocol.model.ContentMappingType;
 import com.api2api.domain.protocol.model.ConversionCapability;
@@ -354,11 +355,41 @@ class ProviderModelAvailabilityServiceTest {
     }
 
     @Test
+    void test_removes_model_from_catalog_only_when_last_support_is_removed() {
+        // Arrange
+        ProviderChannel first = channel(1);
+        ProviderChannel second = channel(2);
+        second.disable(NOW);
+        when(repository.findAll()).thenReturn(List.of(first, second));
+
+        // Act
+        first.replaceModels(List.of(), NOW);
+        var remaining = service.catalog();
+        second.replaceModels(List.of(), NOW);
+        var removed = service.catalog();
+
+        // Assert
+        assertThat(remaining.configuredModels()).containsExactly(MODEL);
+        assertThat(removed.configuredModels()).isEmpty();
+    }
+
+    @Test
+    void test_rejects_configuration_when_selected_model_no_longer_exists() {
+        // Arrange
+        when(repository.findAll()).thenReturn(List.of(channel(1)));
+        var missing = BlockedModels.of(Set.of(ModelName.of("upstream-only-name")));
+
+        // Act / Assert
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.catalog().assertExclusionsExist(missing, Set.of()))
+                .isInstanceOf(com.api2api.application.BusinessException.class);
+    }
+
+    @Test
     void test_rejects_configuration_when_selected_channel_does_not_exist() {
         // Arrange
         when(repository.findAll()).thenReturn(List.of(channel(1)));
         // Act / Assert
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.assertChannelsExist(Set.of(ProviderChannelId.of(2L))))
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.catalog().assertExclusionsExist(BlockedModels.empty(), Set.of(ProviderChannelId.of(2L))))
                 .isInstanceOf(com.api2api.application.BusinessException.class);
     }
 

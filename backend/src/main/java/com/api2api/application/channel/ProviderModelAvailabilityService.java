@@ -1,10 +1,9 @@
 package com.api2api.application.channel;
 
-import com.api2api.application.BusinessException;
+import com.api2api.application.channel.dto.ProviderModelCatalog;
 import com.api2api.domain.channel.model.ChannelModelStatus;
 import com.api2api.domain.channel.model.ChannelModelSupport;
 import com.api2api.domain.channel.model.ProviderChannel;
-import com.api2api.domain.channel.model.ProviderChannelId;
 import com.api2api.domain.channel.repository.ProviderChannelRepository;
 import com.api2api.domain.credential.model.ModelGroup;
 import com.api2api.domain.credential.model.ModelGroupId;
@@ -15,6 +14,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -34,8 +34,17 @@ public class ProviderModelAvailabilityService {
         return availableModels(channelRepository.findAll());
     }
 
-    public Set<ModelName> availableModels(ModelGroup group) {
-        return availableModels(channelRepository.findAll().stream().filter(channel -> group.allowsChannel(channel.id())).toList());
+    @Transactional(readOnly = true, rollbackFor = Exception.class)
+    public ProviderModelCatalog catalog() {
+        List<ProviderChannel> channels = channelRepository.findAll();
+        Instant now = Instant.now(clock);
+        // Exclusions follow configured request names, independent of routing status or group permissions.
+        Set<ModelName> configured = channels.stream()
+                .flatMap(channel -> channel.supportedModels().stream())
+                .map(model -> ModelName.of(model.requestedModel().value()))
+                .collect(Collectors.toUnmodifiableSet());
+        return new ProviderModelCatalog(configured, channels.stream().collect(Collectors.toUnmodifiableMap(
+                ProviderChannel::id, channel -> availableModels(channel, now).collect(Collectors.toUnmodifiableSet()))));
     }
 
     public Set<ModelName> availableModels(ModelGroupId groupId) {
@@ -49,22 +58,17 @@ public class ProviderModelAvailabilityService {
                 .orElse(List.of());
     }
 
-    public void assertChannelsExist(Set<ProviderChannelId> channelIds) {
-        Set<ProviderChannelId> existing = channelRepository.findAll().stream().map(ProviderChannel::id).collect(Collectors.toSet());
-        if (!existing.containsAll(channelIds)) {
-            throw new BusinessException("PROVIDER_CHANNEL_NOT_FOUND", "所选渠道不存在或已删除，请刷新后重试");
-        }
-    }
-
     private Set<ModelName> availableModels(List<ProviderChannel> channels) {
         Instant now = Instant.now(clock);
-        return channels.stream()
-                .filter(ProviderChannel::isEnabledForRouting)
-                .flatMap(channel -> channel.supportedModels().stream()
-                        .filter(model -> channel.supportsUpstreamProtocol(model.upstreamProtocol())))
+        return channels.stream().flatMap(channel -> availableModels(channel, now)).collect(Collectors.toUnmodifiableSet());
+    }
+
+    private Stream<ModelName> availableModels(ProviderChannel channel, Instant now) {
+        if (!channel.isEnabledForRouting()) return Stream.empty();
+        return channel.supportedModels().stream()
+                .filter(model -> channel.supportsUpstreamProtocol(model.upstreamProtocol()))
                 .filter(model -> isAvailable(model, now))
-                .map(model -> ModelName.of(model.requestedModel().value()))
-                .collect(Collectors.toUnmodifiableSet());
+                .map(model -> ModelName.of(model.requestedModel().value()));
     }
 
     private boolean isAvailable(ChannelModelSupport model, Instant now) {

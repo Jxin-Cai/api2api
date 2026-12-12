@@ -9,7 +9,9 @@ import static org.mockito.Mockito.when;
 
 import com.api2api.application.BusinessException;
 import com.api2api.application.channel.ProviderModelAvailabilityService;
+import com.api2api.application.channel.dto.ProviderModelCatalog;
 import com.api2api.application.credential.command.DeleteModelGroupCommand;
+import com.api2api.domain.channel.model.ProviderChannelId;
 import com.api2api.domain.credential.model.BlockedModels;
 import com.api2api.domain.credential.model.ModelDailyLimits;
 import com.api2api.domain.credential.model.ModelGroup;
@@ -34,6 +36,8 @@ import org.junit.jupiter.api.Test;
 class ModelGroupApplicationServiceTest {
 
     private static final ModelName MODEL = ModelName.of("configured-model");
+    private static final ModelName BLOCKED = ModelName.of("not-allowed");
+    private static final ProviderChannelId CHANNEL = ProviderChannelId.of(10L);
     private static final Instant NOW = Instant.parse("2026-09-30T00:00:00Z");
     private final UserAccountId owner = UserAccountId.of(1L);
     private final UserAccountRepository users = mock(UserAccountRepository.class);
@@ -48,7 +52,7 @@ class ModelGroupApplicationServiceTest {
     void test_intersects_permissions_when_provider_also_supports_models_outside_group() {
         // Arrange
         ModelGroup group = configuredGroup();
-        when(availability.availableModels(group)).thenReturn(Set.of(MODEL, ModelName.of("not-allowed")));
+        when(availability.catalog()).thenReturn(catalog(MODEL, BLOCKED));
 
         // Act
         var view = service.viewGroup(group);
@@ -62,7 +66,7 @@ class ModelGroupApplicationServiceTest {
         // Arrange
         ModelGroup group = configuredGroup();
         group.update(group.getName(), BlockedModels.empty(), ModelDailyLimits.empty(), NOW);
-        when(availability.availableModels(group)).thenReturn(Set.of(MODEL));
+        when(availability.catalog()).thenReturn(catalog(MODEL));
 
         // Act
         var view = service.viewGroup(group);
@@ -77,7 +81,7 @@ class ModelGroupApplicationServiceTest {
         ModelGroup group = configuredGroup();
         when(users.findById(owner)).thenReturn(Optional.of(mock(UserAccount.class)));
         when(groups.findAll()).thenReturn(List.of(group));
-        when(availability.availableModels(group)).thenReturn(Set.of(MODEL)).thenReturn(Set.of()).thenReturn(Set.of(MODEL));
+        when(availability.catalog()).thenReturn(catalog(MODEL)).thenReturn(catalog()).thenReturn(catalog(MODEL));
 
         // Act
         var before = service.listMyGroupViews(owner).get(0).effectiveModels();
@@ -89,10 +93,10 @@ class ModelGroupApplicationServiceTest {
     }
 
     @Test
-    void test_preserves_saved_configuration_when_provider_support_disappears() {
+    void test_preserves_saved_configuration_when_provider_is_temporarily_unavailable() {
         // Arrange
         ModelGroup group = configuredGroup();
-        when(availability.availableModels(group)).thenReturn(Set.of());
+        when(availability.catalog()).thenReturn(catalog());
         ModelGroupHttpConverter converter = new ModelGroupHttpConverter(new ModelDailyLimitWindow(clock, "UTC"));
 
         // Act
@@ -109,7 +113,7 @@ class ModelGroupApplicationServiceTest {
     void test_serializes_no_effective_models_when_group_has_no_provider_support() {
         // Arrange
         ModelGroup group = configuredGroup();
-        when(availability.availableModels(group)).thenReturn(Set.of());
+        when(availability.catalog()).thenReturn(catalog());
         ModelGroupHttpConverter converter = new ModelGroupHttpConverter(new ModelDailyLimitWindow(clock, "UTC"));
 
         // Act
@@ -123,7 +127,7 @@ class ModelGroupApplicationServiceTest {
     void test_keeps_daily_limit_status_when_provider_is_unavailable() {
         // Arrange
         ModelGroup group = configuredGroup();
-        when(availability.availableModels(group)).thenReturn(Set.of());
+        when(availability.catalog()).thenReturn(catalog());
         when(usage.loadTodayUsageByGroup(owner)).thenReturn(Map.of(group.getId(), Map.of(MODEL, BigDecimal.valueOf(100))));
 
         // Act
@@ -133,9 +137,48 @@ class ModelGroupApplicationServiceTest {
         assertThat(view.rateLimitedModels()).containsExactly(MODEL);
     }
 
+    @Test
+    void test_hides_exclusions_when_their_last_channel_is_deleted() {
+        // Arrange
+        ModelGroup group = configuredGroup();
+        group.changeBlockedChannels(Set.of(CHANNEL), NOW);
+        when(users.findById(owner)).thenReturn(Optional.of(mock(UserAccount.class)));
+        when(groups.findAll()).thenReturn(List.of(group));
+        when(availability.catalog()).thenReturn(new ProviderModelCatalog(Set.of(), Map.of()));
+        var converter = new ModelGroupHttpConverter(new ModelDailyLimitWindow(clock, "UTC"));
+
+        // Act
+        var response = converter.toResponse(service.listAdminGroupViews(owner).get(0));
+
+        // Assert
+        assertThat(response.getBlockedModels()).isEmpty();
+        assertThat(response.getBlockedChannelIds()).isEmpty();
+        verify(groups, never()).save(group);
+    }
+
+    @Test
+    void test_keeps_exclusions_when_only_an_excluded_channel_still_has_the_model() {
+        // Arrange
+        ModelGroup group = configuredGroup();
+        group.changeBlockedChannels(Set.of(CHANNEL, ProviderChannelId.of(11L)), NOW);
+        when(availability.catalog()).thenReturn(catalog(BLOCKED));
+        var converter = new ModelGroupHttpConverter(new ModelDailyLimitWindow(clock, "UTC"));
+
+        // Act
+        var response = converter.toResponse(service.viewGroup(group));
+
+        // Assert
+        assertThat(response.getBlockedModels()).containsExactly(BLOCKED.value());
+        assertThat(response.getBlockedChannelIds()).containsExactly("10");
+    }
+
+    private ProviderModelCatalog catalog(ModelName... available) {
+        return new ProviderModelCatalog(Set.of(MODEL, BLOCKED), Map.of(CHANNEL, Set.of(available)));
+    }
+
     private ModelGroup configuredGroup() {
         return ModelGroup.create(ModelGroupId.of(2L), owner, ModelGroupName.of("test-group"),
-                BlockedModels.of(Set.of(ModelName.of("not-allowed"))), ModelDailyLimits.of(Map.of(MODEL, 100L)), NOW);
+                BlockedModels.of(Set.of(BLOCKED)), ModelDailyLimits.of(Map.of(MODEL, 100L)), NOW);
     }
 
     @Test

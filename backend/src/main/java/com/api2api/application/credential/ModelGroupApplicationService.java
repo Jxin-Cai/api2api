@@ -2,6 +2,7 @@ package com.api2api.application.credential;
 
 import com.api2api.application.BusinessException;
 import com.api2api.application.channel.ProviderModelAvailabilityService;
+import com.api2api.application.channel.dto.ProviderModelCatalog;
 import com.api2api.application.credential.command.CreateModelGroupCommand;
 import com.api2api.application.credential.command.DeleteModelGroupCommand;
 import com.api2api.application.credential.command.UpdateModelGroupCommand;
@@ -47,8 +48,9 @@ public class ModelGroupApplicationService {
     public List<ModelGroupView> listMyGroupViews(UserAccountId ownerUserId) {
         List<ModelGroup> groups = listMyGroups(ownerUserId);
         Map<ModelGroupId, Map<ModelName, BigDecimal>> usageByGroup = dailyUsageService.loadTodayUsageByGroup(ownerUserId);
+        ProviderModelCatalog catalog = modelAvailabilityService.catalog();
         return groups.stream()
-                .map(group -> ModelGroupView.of(group, usageByGroup.getOrDefault(group.getId(), Map.of()), modelAvailabilityService.availableModels(group)))
+                .map(group -> ModelGroupView.of(group, usageByGroup.getOrDefault(group.getId(), Map.of()), catalog))
                 .toList();
     }
 
@@ -63,16 +65,16 @@ public class ModelGroupApplicationService {
         Map<ModelGroupId, Map<ModelName, BigDecimal>> usageByGroup =
                 dailyUsageService.loadTodayUsageByGroup(group.getOwnerUserId());
         return ModelGroupView.of(group, usageByGroup.getOrDefault(group.getId(), Map.of()),
-                modelAvailabilityService.availableModels(group));
+                modelAvailabilityService.catalog());
     }
 
     @Transactional(rollbackFor = Exception.class)
     public ModelGroup createGroup(CreateModelGroupCommand command) {
         assertAdmin(command.getOwnerUserId());
         assertNameAvailable(command.getName(), command.getModelGroupId());
+        modelAvailabilityService.catalog().assertExclusionsExist(command.getBlockedModels(), command.getBlockedChannelIds());
         ModelGroup group = ModelGroup.create(command.getModelGroupId(), command.getOwnerUserId(),
                 command.getName(), command.getBlockedModels(), ModelDailyLimits.empty(), now());
-        modelAvailabilityService.assertChannelsExist(command.getBlockedChannelIds());
         group.changeBlockedChannels(command.getBlockedChannelIds(), now());
         modelGroupRepository.save(group);
         return group;
@@ -83,8 +85,8 @@ public class ModelGroupApplicationService {
         assertAdmin(command.getOwnerUserId());
         ModelGroup group = loadGroup(command.getModelGroupId());
         assertNameAvailable(command.getName(), command.getModelGroupId());
+        modelAvailabilityService.catalog().assertExclusionsExist(command.getBlockedModels(), command.getBlockedChannelIds());
         group.update(command.getName(), command.getBlockedModels(), ModelDailyLimits.empty(), now());
-        modelAvailabilityService.assertChannelsExist(command.getBlockedChannelIds());
         group.changeBlockedChannels(command.getBlockedChannelIds(), now());
         modelGroupRepository.save(group);
         return group;

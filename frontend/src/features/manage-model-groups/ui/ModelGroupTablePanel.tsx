@@ -10,17 +10,17 @@ import { PageState } from '@shared/ui';
 
 import { useModelGroupMutations } from '../model/useModelGroupMutations';
 import { createModelGroupCopyName, type ModelGroupFormState } from '../model/modelGroupForm';
+import { buildExclusionOptions } from '../model/exclusionOptions';
 import { ModelGroupFormModal } from './ModelGroupFormModal';
 
-interface ModelGroupTablePanelProps {
-  modelOptions: Array<{ label: string; value: string }>;
-}
-
-export function ModelGroupTablePanel({ modelOptions }: ModelGroupTablePanelProps) {
+export function ModelGroupTablePanel() {
   const { token } = theme.useToken();
   const { message, modal } = App.useApp();
   const { groups, query } = useModelGroups();
-  const { channels } = useProviderChannels();
+  const providers = useProviderChannels({ staleTime: 0, refetchOnWindowFocus: true });
+  const providersReady = providers.isSuccess && !providers.isFetching;
+  const exclusions = useMemo(() => buildExclusionOptions(providers.channels), [providers.channels]);
+  const visibleGroups = useMemo(() => groups.map(group => exclusions.filterExclusions(group)), [groups, exclusions]);
   const { targets } = useTokenQuotas();
   const credentials = useMemo(() => targets.filter((target) => target.scope === 'API_KEY'), [targets]);
   const { deleteMutation } = useModelGroupMutations();
@@ -91,8 +91,7 @@ export function ModelGroupTablePanel({ modelOptions }: ModelGroupTablePanelProps
       width: 220,
       render: (_: unknown, group): ReactElement => <Space size={[4, 6]} wrap>
         {group.blockedChannelIds.length === 0 ? <Tag color="green">全部可用</Tag> : group.blockedChannelIds.map(id => {
-          const channel = channels.find(item => String(item.id) === id);
-          return <Tag key={id}>{channel?.name ?? `已删除 · ${id}`}</Tag>;
+          return <Tag key={id}>{exclusions.channelNames.get(id)}</Tag>;
         })}
       </Space>,
     },
@@ -119,8 +118,8 @@ export function ModelGroupTablePanel({ modelOptions }: ModelGroupTablePanelProps
       align: 'right',
       render: (_: unknown, group): ReactElement => (
         <Space size={4}>
-          <Tooltip title="编辑分组"><Button type="text" icon={<EditOutlined />} aria-label={`编辑分组 ${group.name}`} onClick={(): void => openEdit(group)} /></Tooltip>
-          <Tooltip title="复制分组"><Button type="text" icon={<CopyOutlined />} aria-label={`复制分组 ${group.name}`} onClick={(): void => openCopy(group)} /></Tooltip>
+          <Tooltip title="编辑分组"><Button type="text" icon={<EditOutlined />} disabled={!providersReady || query.isFetching} aria-label={`编辑分组 ${group.name}`} onClick={(): void => openEdit(group)} /></Tooltip>
+          <Tooltip title="复制分组"><Button type="text" icon={<CopyOutlined />} disabled={!providersReady || query.isFetching} aria-label={`复制分组 ${group.name}`} onClick={(): void => openCopy(group)} /></Tooltip>
           <Tooltip title={(bindingCounts.get(group.id) ?? 0) > 0 ? '仍有 Key 绑定，不能删除' : '删除分组'}>
             <Button type="text" danger icon={<DeleteOutlined />} aria-label={`删除分组 ${group.name}`} onClick={(): void => confirmDelete(group)} />
           </Tooltip>
@@ -129,6 +128,9 @@ export function ModelGroupTablePanel({ modelOptions }: ModelGroupTablePanelProps
     },
   ];
 
+  if (providers.isError && !providers.data) {
+    return <PageState status="error" title="渠道列表加载失败" description={providers.error.message} onRetry={() => void providers.refetch()} />;
+  }
   if (query.isError) {
     return <PageState status="error" title="模型分组加载失败" description={query.error.message} onRetry={(): void => { query.refetch().catch((): void => undefined); }} />;
   }
@@ -136,6 +138,7 @@ export function ModelGroupTablePanel({ modelOptions }: ModelGroupTablePanelProps
   return (
     <>
       <Alert type="info" showIcon message="分组集中管理模型权限" description="每个 API Key 绑定一个分组。只需选择要排除的模型和渠道，新增模型和渠道默认可用。“当前支持”列出排除后仍有可用渠道的模型。" style={{ marginBottom: 16, background: token.colorBgContainer, borderColor: token.colorBorder }} />
+      {providers.isError ? <Alert type="error" message="渠道列表刷新失败，请重试后再保存分组。" /> : null}
       <Card className="api-credential-table-card">
         <div className="api-credential-toolbar">
           <div className="api-credential-toolbar__copy">
@@ -143,13 +146,13 @@ export function ModelGroupTablePanel({ modelOptions }: ModelGroupTablePanelProps
             <Typography.Text type="secondary">{groups.length} 个分组，共绑定 {credentials.length} 个 Key</Typography.Text>
           </div>
           <Space wrap>
-            <Button aria-label="刷新模型分组" icon={<ReloadOutlined />} onClick={(): void => { query.refetch().catch((): void => undefined); }} loading={query.isFetching} />
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>创建分组</Button>
+            <Button aria-label="刷新模型分组" icon={<ReloadOutlined />} onClick={() => void Promise.all([query.refetch(), providers.refetch()])} loading={query.isFetching || providers.isFetching} />
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate} disabled={!providersReady}>创建分组</Button>
           </Space>
         </div>
-        <Table<ModelGroupResponse> rowKey="id" columns={columns} dataSource={groups} loading={query.isLoading} pagination={false} scroll={{ x: 960 }} locale={{ emptyText: <Empty description="暂无模型分组，请先创建" /> }} />
+        <Table<ModelGroupResponse> rowKey="id" columns={columns} dataSource={providers.data ? visibleGroups : []} loading={query.isLoading || providers.isLoading} pagination={false} scroll={{ x: 960 }} locale={{ emptyText: <Empty description="暂无模型分组，请先创建" /> }} />
       </Card>
-      <ModelGroupFormModal state={formState} modelOptions={modelOptions} onClose={(): void => setFormState(null)} onSaved={(): void => { message.success(formState?.mode === 'copy' ? '模型分组已复制' : '模型分组已保存'); }} />
+      <ModelGroupFormModal state={formState} exclusions={exclusions} providersReady={providersReady} onClose={(): void => setFormState(null)} onSaved={(): void => { message.success(formState?.mode === 'copy' ? '模型分组已复制' : '模型分组已保存'); }} />
     </>
   );
 }

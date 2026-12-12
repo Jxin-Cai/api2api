@@ -8,6 +8,8 @@ export const providerChannelQueryKeys = {
 
 export interface UseProviderChannelsOptions {
   enabled?: boolean;
+  staleTime?: number;
+  refetchOnWindowFocus?: boolean;
 }
 
 export function useProviderChannels(options: UseProviderChannelsOptions = {}) {
@@ -15,7 +17,7 @@ export function useProviderChannels(options: UseProviderChannelsOptions = {}) {
   const query = useQuery({
     queryKey: providerChannelQueryKeys.all,
     queryFn: listProviderChannels,
-    enabled: options.enabled ?? true,
+    ...options,
   });
   const channels = query.data?.data.channels ?? [];
   const channelOptions = useMemo(
