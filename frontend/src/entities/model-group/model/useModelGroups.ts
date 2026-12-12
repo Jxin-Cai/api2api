@@ -19,6 +19,6 @@ export function useModelGroups(): UseModelGroupsResult {
     refetchOnWindowFocus: true,
   });
   const groups = query.data?.groups ?? [];
-  const options = groups.map((group) => ({ label: group.name, value: group.id }));
+  const options = groups.map((group) => ({ label: group.name, value: group.id, effectiveModels: group.effectiveModels }));
   return { groups, options, query };
 }

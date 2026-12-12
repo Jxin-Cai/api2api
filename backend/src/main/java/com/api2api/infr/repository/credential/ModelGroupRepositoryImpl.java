@@ -78,7 +78,7 @@ public class ModelGroupRepositoryImpl implements ModelGroupRepository {
                 .id(group.getId().value())
                 .ownerUserId(group.getOwnerUserId().getValue())
                 .name(group.getName().getValue())
-                .modelWhitelist(ModelWhitelistTextCodec.encode(group.getModelWhitelist()))
+                .blockedModels(BlockedModelsTextCodec.encode(group.getBlockedModels()))
                 .modelDailyLimits(ModelDailyLimitsTextCodec.encode(group.getModelDailyLimits()))
                 .blockedChannelIds(group.getBlockedChannelIds().stream().map(ProviderChannelId::value).collect(Collectors.toSet()))
                 .createdAt(group.getCreatedAt())
@@ -89,7 +89,7 @@ public class ModelGroupRepositoryImpl implements ModelGroupRepository {
 
     private ModelGroup toDomain(ModelGroupPO po) {
         ModelGroup group = ModelGroup.rehydrate(ModelGroupId.of(po.getId()), UserAccountId.of(po.getOwnerUserId()),
-                ModelGroupName.of(po.getName()), ModelWhitelistTextCodec.decode(po.getModelWhitelist()),
+                ModelGroupName.of(po.getName()), BlockedModelsTextCodec.decode(po.getBlockedModels()),
                 ModelDailyLimitsTextCodec.decode(po.getModelDailyLimits()),
                 po.getCreatedAt(), po.getUpdatedAt());
         group.changeBlockedChannels(po.getBlockedChannelIds().stream()

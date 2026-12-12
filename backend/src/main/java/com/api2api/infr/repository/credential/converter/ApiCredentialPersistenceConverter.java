@@ -6,14 +6,14 @@ import com.api2api.domain.credential.model.ApiCredentialName;
 import com.api2api.domain.credential.model.ApiCredentialStatus;
 import com.api2api.domain.credential.model.ApiKeyHash;
 import com.api2api.domain.credential.model.ApiKeyPreview;
+import com.api2api.domain.credential.model.BlockedModels;
 import com.api2api.domain.credential.model.EncryptedApiKeyMaterial;
 import com.api2api.domain.credential.model.ModelGroupId;
-import com.api2api.domain.credential.model.ModelWhitelist;
 import com.api2api.domain.credential.model.TokenLimit;
 import com.api2api.domain.user.model.UserAccountId;
 import com.api2api.infr.lib.mapping.MapStructConfig;
 import com.api2api.infr.repository.credential.po.ApiCredentialPO;
-import com.api2api.infr.repository.credential.ModelWhitelistTextCodec;
+import com.api2api.infr.repository.credential.BlockedModelsTextCodec;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 
@@ -32,7 +32,7 @@ public interface ApiCredentialPersistenceConverter {
     @Mapping(target = "keyMaterialNonce", expression = "java(apiCredential.getEncryptedKeyMaterial().getNonce())")
     @Mapping(target = "keyMaterialVersion", expression = "java(apiCredential.getEncryptedKeyMaterial().getVersion())")
     @Mapping(target = "modelGroupId", expression = "java(apiCredential.getModelGroupId().value())")
-    @Mapping(target = "modelWhitelist", expression = "java(toModelWhitelistText(apiCredential.getModelWhitelist()))")
+    @Mapping(target = "blockedModels", expression = "java(toBlockedModelsText(apiCredential.getBlockedModels()))")
     @Mapping(target = "tokenLimit", expression = "java(apiCredential.getTokenLimit().getValue())")
     @Mapping(target = "status", expression = "java(apiCredential.getStatus().name())")
     @Mapping(target = "lastUsedTime", source = "lastUsedAt")
@@ -54,7 +54,7 @@ public interface ApiCredentialPersistenceConverter {
                         po.getKeyMaterialVersion() <= 0 ? 1 : po.getKeyMaterialVersion()
                 ),
                 ModelGroupId.of(po.getModelGroupId()),
-                toModelWhitelist(po.getModelWhitelist()),
+                toBlockedModels(po.getBlockedModels()),
                 TokenLimit.of(po.getTokenLimit()),
                 ApiCredentialStatus.valueOf(po.getStatus()),
                 po.getLastUsedTime(),
@@ -63,11 +63,11 @@ public interface ApiCredentialPersistenceConverter {
         );
     }
 
-    default String toModelWhitelistText(ModelWhitelist whitelist) {
-        return ModelWhitelistTextCodec.encode(whitelist);
+    default String toBlockedModelsText(BlockedModels exclusions) {
+        return BlockedModelsTextCodec.encode(exclusions);
     }
 
-    default ModelWhitelist toModelWhitelist(String text) {
-        return ModelWhitelistTextCodec.decode(text);
+    default BlockedModels toBlockedModels(String text) {
+        return BlockedModelsTextCodec.decode(text);
     }
 }

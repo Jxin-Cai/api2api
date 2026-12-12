@@ -14,7 +14,6 @@ import com.api2api.domain.credential.model.ApiCredentialName;
 import com.api2api.domain.credential.model.EncryptedApiKeyMaterial;
 import com.api2api.domain.credential.model.ModelName;
 import com.api2api.domain.credential.model.ModelGroupId;
-import com.api2api.domain.credential.model.ModelWhitelist;
 import com.api2api.domain.credential.model.TokenLimit;
 import com.api2api.domain.user.model.UserAccountId;
 import com.api2api.ohs.http.converter.MapStructConfig;
@@ -27,7 +26,6 @@ import com.api2api.ohs.http.credential.dto.CreateApiCredentialResponse;
 import com.api2api.ohs.http.credential.dto.RenameApiCredentialRequest;
 import com.api2api.ohs.http.credential.dto.ChangeModelGroupRequest;
 import com.api2api.ohs.http.credential.dto.RevealApiCredentialSecretResponse;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import org.mapstruct.Mapper;
@@ -143,7 +141,7 @@ public abstract class ApiCredentialHttpConverter {
     @Mapping(target = "name", source = "name.value")
     @Mapping(target = "keyPreview", source = "keyPreview.value")
     @Mapping(target = "modelGroupId", source = "modelGroupId.value")
-    @Mapping(target = "modelWhitelist", expression = "java(toModelWhitelistResponse(credential.getModelWhitelist()))")
+    @Mapping(target = "blockedModels", expression = "java(toSortedModelNames(credential.getBlockedModels().models()))")
     @Mapping(target = "tokenLimit", source = "tokenLimit.value")
     @Mapping(target = "consumedTokens", constant = "0")
     @Mapping(target = "totalTokens", constant = "0L")
@@ -158,7 +156,7 @@ public abstract class ApiCredentialHttpConverter {
     @Mapping(target = "name", source = "credential.name.value")
     @Mapping(target = "keyPreview", source = "credential.keyPreview.value")
     @Mapping(target = "modelGroupId", source = "credential.modelGroupId.value")
-    @Mapping(target = "modelWhitelist", expression = "java(toModelWhitelistResponse(view.getCredential().getModelWhitelist()))")
+    @Mapping(target = "blockedModels", expression = "java(toSortedModelNames(view.getCredential().getBlockedModels().models()))")
     @Mapping(target = "tokenLimit", source = "credential.tokenLimit.value")
     @Mapping(target = "status", source = "credential.status")
     @Mapping(target = "lastUsedAt", source = "credential.lastUsedAt")
@@ -174,19 +172,5 @@ public abstract class ApiCredentialHttpConverter {
 
     protected List<String> toSortedModelNames(Set<ModelName> models) {
         return models.stream().map(ModelName::getValue).sorted().toList();
-    }
-
-    protected ModelWhitelist toModelWhitelist(List<String> modelNames) {
-        Set<ModelName> models = new LinkedHashSet<>();
-        for (String modelName : modelNames) {
-            models.add(ModelName.of(modelName));
-        }
-        return ModelWhitelist.of(models);
-    }
-
-    protected List<String> toModelWhitelistResponse(ModelWhitelist whitelist) {
-        return whitelist.getModels().stream()
-                .map(ModelName::getValue)
-                .toList();
     }
 }

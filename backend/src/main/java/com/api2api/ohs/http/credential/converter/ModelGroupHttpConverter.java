@@ -5,22 +5,20 @@ import com.api2api.application.credential.command.CreateModelGroupCommand;
 import com.api2api.application.credential.command.UpdateModelGroupCommand;
 import com.api2api.application.credential.dto.ModelGroupView;
 import com.api2api.domain.channel.model.ProviderChannelId;
+import com.api2api.domain.credential.model.BlockedModels;
 import com.api2api.domain.credential.model.ModelDailyLimits;
 import com.api2api.domain.credential.model.ModelGroup;
 import com.api2api.domain.credential.model.ModelGroupId;
 import com.api2api.domain.credential.model.ModelGroupName;
 import com.api2api.domain.credential.model.ModelName;
-import com.api2api.domain.credential.model.ModelWhitelist;
 import com.api2api.domain.user.model.UserAccountId;
 import com.api2api.ohs.http.credential.dto.ModelGroupListResponse;
 import com.api2api.ohs.http.credential.dto.ModelGroupRequest;
 import com.api2api.ohs.http.credential.dto.ModelGroupResponse;
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 import lombok.NonNull;
@@ -39,7 +37,7 @@ public class ModelGroupHttpConverter {
                 .ownerUserId(ownerUserId)
                 .modelGroupId(modelGroupId)
                 .name(ModelGroupName.of(request.getName()))
-                .modelWhitelist(toWhitelist(request.getModelWhitelist()))
+                .blockedModels(toExclusions(request.getBlockedModels()))
                 .blockedChannelIds(request.getBlockedChannelIds().stream()
                         .map(ProviderChannelId::of).collect(Collectors.toSet()))
                 .modelDailyLimits(toDailyLimits(request.getModelDailyLimits()))
@@ -52,7 +50,7 @@ public class ModelGroupHttpConverter {
                 .ownerUserId(ownerUserId)
                 .modelGroupId(modelGroupId)
                 .name(ModelGroupName.of(request.getName()))
-                .modelWhitelist(toWhitelist(request.getModelWhitelist()))
+                .blockedModels(toExclusions(request.getBlockedModels()))
                 .blockedChannelIds(request.getBlockedChannelIds().stream()
                         .map(ProviderChannelId::of).collect(Collectors.toSet()))
                 .modelDailyLimits(toDailyLimits(request.getModelDailyLimits()))
@@ -69,7 +67,7 @@ public class ModelGroupHttpConverter {
                 .name(group.getName().getValue())
                 .blockedChannelIds(group.getBlockedChannelIds().stream()
                         .map(id -> Long.toString(id.value())).sorted().toList())
-                .modelWhitelist(group.getModelWhitelist().getModels().stream().map(ModelName::getValue).sorted().toList())
+                .blockedModels(group.getBlockedModels().models().stream().map(ModelName::getValue).sorted().toList())
                 .effectiveModels(view.effectiveModels().stream().map(ModelName::getValue).sorted().toList())
                 .modelDailyLimits(toDailyLimitsResponse(group.getModelDailyLimits()))
                 .modelDailyUsage(usage)
@@ -84,12 +82,8 @@ public class ModelGroupHttpConverter {
         return ModelGroupListResponse.builder().groups(views.stream().map(this::toResponse).toList()).build();
     }
 
-    private ModelWhitelist toWhitelist(List<String> modelNames) {
-        Set<ModelName> models = new LinkedHashSet<>();
-        for (String modelName : modelNames) {
-            models.add(ModelName.of(modelName));
-        }
-        return ModelWhitelist.of(models);
+    private BlockedModels toExclusions(List<String> modelNames) {
+        return BlockedModels.of(modelNames.stream().map(ModelName::of).collect(Collectors.toSet()));
     }
 
     private ModelDailyLimits toDailyLimits(Map<String, Long> raw) {

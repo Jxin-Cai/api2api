@@ -5,28 +5,48 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
+import com.api2api.application.channel.ProviderModelAvailabilityService;
 import com.api2api.domain.credential.model.*;
 import com.api2api.domain.credential.repository.ApiCredentialRepository;
 import com.api2api.domain.quota.*;
 import java.math.BigDecimal;
 import java.time.*;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class TokenQuotaServiceTest {
+    private final ProviderModelAvailabilityService availability = mock(ProviderModelAvailabilityService.class);
     private final TokenQuotaRepository repository = mock(TokenQuotaRepository.class);
     private final ApiCredential credential = mock(ApiCredential.class);
     private final TokenQuotaService service = new TokenQuotaService(repository, mock(ApiCredentialRepository.class),
-            new TokenQuotaWindow(Clock.fixed(Instant.parse("2026-10-26T17:00:00Z"), ZoneOffset.UTC), "Asia/Shanghai"));
+            new TokenQuotaWindow(Clock.fixed(Instant.parse("2026-10-26T17:00:00Z"), ZoneOffset.UTC), "Asia/Shanghai"), availability);
     private final ModelName model = ModelName.of("gpt-6-astra");
 
     @BeforeEach
     void arrangeCredential() {
         when(credential.getId()).thenReturn(ApiCredentialId.of(10L));
         when(credential.getModelGroupId()).thenReturn(ModelGroupId.of(20L));
+    }
+
+    @Test
+    void test_marks_only_supported_unblocked_models_when_shared_budget_is_exhausted() {
+        // Arrange
+        ModelName blocked = ModelName.of("blocked");
+        when(credential.getBlockedModels()).thenReturn(BlockedModels.of(Set.of(blocked)));
+        when(availability.availableModels(ModelGroupId.of(20L))).thenReturn(Set.of(model, blocked));
+        var rule = new TokenQuotaRule(1, QuotaScope.MODEL_GROUP, 20, "", QuotaPeriod.DAY, BigDecimal.TEN, true);
+        when(repository.findApplicable(20, 10)).thenReturn(List.of(rule));
+        when(repository.consumed(eq(rule), any())).thenReturn(BigDecimal.TEN);
+
+        // Act
+        var limited = service.limitedModels(credential);
+
+        // Assert
+        assertThat(limited).containsExactly(model);
     }
 
     @ParameterizedTest
@@ -116,7 +136,7 @@ class TokenQuotaServiceTest {
             return window.startInclusive().isBefore(midnight) ? BigDecimal.ONE : BigDecimal.ZERO;
         });
         var nextDay = new TokenQuotaService(repository, mock(ApiCredentialRepository.class),
-                new TokenQuotaWindow(Clock.fixed(midnight, ZoneOffset.UTC), "Asia/Shanghai"));
+                new TokenQuotaWindow(Clock.fixed(midnight, ZoneOffset.UTC), "Asia/Shanghai"), availability);
         // Act / Assert
         assertThatThrownBy(() -> service.assertAvailable(credential, model)).isInstanceOf(TokenQuotaExceededException.class);
         assertThatCode(() -> nextDay.assertAvailable(credential, model)).doesNotThrowAnyException();

@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react
 import { useProviderChannelMutations } from '../src/features/manage-provider-channels/model/useProviderChannelMutations';
 import { useChannelModelMutations } from '../src/features/manage-channel-models/model/useChannelModelMutations';
 import { MODEL_GROUPS_QUERY_KEY } from '../src/entities/model-group/model/useModelGroups';
-import { listModelGroups } from '../src/entities/model-group/api/modelGroupApi';
+import { createModelGroup, listModelGroups, updateModelGroup } from '../src/entities/model-group/api/modelGroupApi';
 import { providerChannelQueryKeys } from '../src/entities/provider-channel/model/useProviderChannels';
 import { providerModelQueryKeys } from '../src/entities/provider-model/model/useProviderModels';
 
@@ -87,10 +87,10 @@ test('test_refetches_active_group_support_when_provider_is_disabled_and_reenable
   assert.deepEqual([disabled, restored], [{ effectiveModels: [] }, { effectiveModels: ['test-model'] }]);
 });
 
-test('test_preserves_configured_models_and_limits_when_no_effective_support_exists', async (context) => {
+test('test_preserves_exclusions_and_limits_when_no_effective_support_exists', async (context) => {
   // Arrange
   context.mock.method(globalThis, 'fetch', async () => Response.json({ code: 'SUCCESS', data: { groups: [{
-    id: 1, name: 'test', modelWhitelist: ['test-model'], effectiveModels: [], modelDailyLimits: { 'test-model': '100' },
+    id: 1, name: 'test', blockedModels: ['test-model'], effectiveModels: [], modelDailyLimits: { 'test-model': '100' },
   }] } }));
 
   // Act
@@ -98,6 +98,24 @@ test('test_preserves_configured_models_and_limits_when_no_effective_support_exis
 
   // Assert
   const group = data.groups[0];
-  assert.deepEqual({ configured: group.modelWhitelist, effective: group.effectiveModels, limits: group.modelDailyLimits },
+  assert.deepEqual({ configured: group.blockedModels, effective: group.effectiveModels, limits: group.modelDailyLimits },
     { configured: ['test-model'], effective: [], limits: { 'test-model': 100 } });
+});
+
+test('test_sends_empty_exclusions_when_clearing_the_last_blocked_model', async (context) => {
+  // Arrange
+  const requests: unknown[] = [];
+  context.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    requests.push(body);
+    return Response.json({ code: 'SUCCESS', data: { ...body, id: '1' } });
+  });
+  const group = { name: 'test', blockedModels: ['model-b'], blockedChannelIds: ['3'] };
+
+  // Act
+  const { data } = await createModelGroup(group);
+  await updateModelGroup(data.id, { ...group, blockedModels: [] });
+
+  // Assert
+  assert.deepEqual(requests, [group, { ...group, blockedModels: [] }]);
 });

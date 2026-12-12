@@ -1,3 +1,4 @@
+import type { ModelGroupOption } from '@entities/model-group';
 import { Alert, App, Button, Descriptions, Drawer, Input, Select, Space, Tabs } from 'antd';
 import { useEffect, useState } from 'react';
 
@@ -15,7 +16,7 @@ interface ApiCredentialEditDrawerProps {
   /** 关闭 Drawer */
   onClose: () => void;
   /** 可绑定的模型分组 */
-  groupOptions?: Array<{ label: string; value: string }>;
+  groupOptions?: ModelGroupOption[];
   /** 更新成功回调 */
   onUpdated: (credential: ApiCredentialResponse) => void;
 }
@@ -71,7 +72,7 @@ export function ApiCredentialEditDrawer({ open, credential, onClose, groupOption
             activeKey={activeSection}
             onChange={(key): void => setActiveSection(key as ApiCredentialEditSection)}
             items={[
-              { key: 'quotas', label: 'Token 额度', children: <CredentialQuotaDetails key={credential.id} keyId={credential.id} models={credential.modelWhitelist} /> },
+              { key: 'quotas', label: 'Token 额度', children: <CredentialQuotaDetails key={credential.id} keyId={credential.id} models={groupOptions.find(group => group.value === credential.modelGroupId)?.effectiveModels ?? []} /> },
               {
                 key: 'name',
                 label: '名称',

@@ -7,8 +7,8 @@ import com.api2api.domain.credential.model.ApiCredentialId;
 import com.api2api.domain.credential.model.ApiCredentialName;
 import com.api2api.domain.credential.model.ApiKeyHash;
 import com.api2api.domain.credential.model.ApiKeyPreview;
+import com.api2api.domain.credential.model.BlockedModels;
 import com.api2api.domain.credential.model.EncryptedApiKeyMaterial;
-import com.api2api.domain.credential.model.ModelWhitelist;
 import com.api2api.domain.credential.model.ModelGroupId;
 import com.api2api.domain.credential.model.TokenLimit;
 import com.api2api.domain.user.model.UserAccountId;
@@ -32,7 +32,7 @@ class ApiCredentialHttpConverterTest {
                 ApiKeyPreview.of("sk-***"),
                 EncryptedApiKeyMaterial.unavailable(),
                 ModelGroupId.of(3L),
-                ModelWhitelist.empty(),
+                BlockedModels.empty(),
                 TokenLimit.unlimited(),
                 Instant.parse("2026-07-14T00:00:00Z")
         );

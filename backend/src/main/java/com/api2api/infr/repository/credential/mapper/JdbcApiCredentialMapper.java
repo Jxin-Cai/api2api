@@ -19,7 +19,7 @@ import org.springframework.stereotype.Repository;
 @RequiredArgsConstructor
 public class JdbcApiCredentialMapper implements ApiCredentialMapper {
 
-    private static final String COLUMNS = "c.id, c.owner_user_id, c.name, c.key_hash, c.key_preview, c.encrypted_key_material, c.key_material_nonce, c.key_material_version, c.model_group_id, g.model_whitelist, c.token_limit, c.status, c.last_used_at, c.created_at, c.updated_at, c.deleted";
+    private static final String COLUMNS = "c.id, c.owner_user_id, c.name, c.key_hash, c.key_preview, c.encrypted_key_material, c.key_material_nonce, c.key_material_version, c.model_group_id, g.blocked_models, c.token_limit, c.status, c.last_used_at, c.created_at, c.updated_at, c.deleted";
 
     @NonNull
     private final NamedParameterJdbcTemplate jdbcTemplate;
@@ -34,7 +34,7 @@ public class JdbcApiCredentialMapper implements ApiCredentialMapper {
             .keyMaterialNonce(rs.getString("key_material_nonce"))
             .keyMaterialVersion(rs.getInt("key_material_version"))
             .modelGroupId(rs.getLong("model_group_id"))
-            .modelWhitelist(rs.getString("model_whitelist"))
+            .blockedModels(rs.getString("blocked_models"))
             .tokenLimit(rs.getLong("token_limit"))
             .status(rs.getString("status"))
             .lastUsedTime(instant(rs, "last_used_at"))

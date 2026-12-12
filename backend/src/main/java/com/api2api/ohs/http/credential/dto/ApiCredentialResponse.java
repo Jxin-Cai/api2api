@@ -23,7 +23,7 @@ public class ApiCredentialResponse {
     private String name;
     private String keyPreview;
     private Long modelGroupId;
-    private List<String> modelWhitelist;
+    private List<String> blockedModels;
     private long tokenLimit;
     private BigDecimal consumedTokens;
     private long totalTokens;

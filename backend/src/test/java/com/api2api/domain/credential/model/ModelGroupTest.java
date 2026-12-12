@@ -19,16 +19,16 @@ class ModelGroupTest {
     private static final ModelName CLAUDE = ModelName.of("claude-sonnet-4");
 
     @Test
-    void test_updates_whitelist_when_group_configuration_changes() {
+    void test_updates_exclusions_when_group_configuration_changes() {
         // Arrange
         ModelGroup group = groupWithLimits(Map.of());
-        ModelWhitelist changedWhitelist = ModelWhitelist.of(Set.of(CLAUDE));
+        BlockedModels changedExclusions = BlockedModels.of(Set.of(CLAUDE));
 
         // Act
-        group.update(ModelGroupName.of("production"), changedWhitelist, ModelDailyLimits.empty(), CREATED_AT.plusSeconds(60));
+        group.update(ModelGroupName.of("production"), changedExclusions, ModelDailyLimits.empty(), CREATED_AT.plusSeconds(60));
 
         // Assert
-        assertThat(group.getModelWhitelist()).isEqualTo(changedWhitelist);
+        assertThat(group.getBlockedModels()).isEqualTo(changedExclusions);
     }
 
     @Test
@@ -86,7 +86,7 @@ class ModelGroupTest {
                 ModelGroupId.of(1L),
                 UserAccountId.of(2L),
                 ModelGroupName.of("production"),
-                ModelWhitelist.of(Set.of(GPT, CLAUDE)),
+                BlockedModels.empty(),
                 ModelDailyLimits.of(limits),
                 CREATED_AT
         );

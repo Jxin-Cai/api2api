@@ -4,10 +4,11 @@ export type ModelDailyLimits = Record<string, number>;
 export interface ModelGroupResponse {
   id: string;
   name: string;
-  modelWhitelist: string[];
+  /** 禁止调用的模型，留空不限制模型 */
+  blockedModels: string[];
   /** 这些渠道不可用；空列表表示全部渠道可用，包括之后新建的渠道 */
   blockedChannelIds: string[];
-  /** 白名单内当前至少有一个已启用渠道支持的模型 */
+  /** 未排除且当前有可用渠道支持的模型 */
   effectiveModels: string[];
   /** 已配置每日上限的模型及其上限 */
   modelDailyLimits: ModelDailyLimits;
@@ -27,12 +28,14 @@ export interface ModelGroupListResponse {
 
 export interface SaveModelGroupRequest {
   name: string;
-  modelWhitelist: string[];
+  /** 禁止调用的模型，留空不限制模型 */
+  blockedModels: string[];
   /** 这些渠道不可用；空列表表示全部渠道可用，包括之后新建的渠道 */
   blockedChannelIds: string[];
 }
 
 export interface ModelGroupOption {
+  effectiveModels: string[];
   label: string;
   value: string;
 }

@@ -9,54 +9,54 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/** Aggregate that shares one model whitelist and per-model daily caps across multiple API credentials. */
+/** Aggregate that shares one model blocklist and per-model daily caps across multiple API credentials. */
 public final class ModelGroup {
 
     private final ModelGroupId id;
     private final UserAccountId ownerUserId;
     private ModelGroupName name;
-    private ModelWhitelist modelWhitelist;
+    private BlockedModels blockedModels;
     private ModelDailyLimits modelDailyLimits;
     private Set<ProviderChannelId> blockedChannelIds = Set.of();
     private final Instant createdAt;
     private Instant updatedAt;
 
     private ModelGroup(ModelGroupId id, UserAccountId ownerUserId, ModelGroupName name,
-                       ModelWhitelist modelWhitelist, ModelDailyLimits modelDailyLimits,
+                       BlockedModels blockedModels, ModelDailyLimits modelDailyLimits,
                        Instant createdAt, Instant updatedAt) {
         this.id = Objects.requireNonNull(id, "Model group id must not be null");
         this.ownerUserId = Objects.requireNonNull(ownerUserId, "Owner user id must not be null");
         this.name = Objects.requireNonNull(name, "Model group name must not be null");
-        this.modelWhitelist = Objects.requireNonNull(modelWhitelist, "Model whitelist must not be null");
+        this.blockedModels = Objects.requireNonNull(blockedModels, "Blocked models must not be null");
         this.modelDailyLimits = Objects.requireNonNull(modelDailyLimits, "Model daily limits must not be null");
         this.createdAt = Objects.requireNonNull(createdAt, "Created time must not be null");
         this.updatedAt = Objects.requireNonNull(updatedAt, "Updated time must not be null");
     }
 
     public static ModelGroup create(ModelGroupId id, UserAccountId ownerUserId, ModelGroupName name,
-                                    ModelWhitelist modelWhitelist, ModelDailyLimits modelDailyLimits, Instant now) {
+                                    BlockedModels blockedModels, ModelDailyLimits modelDailyLimits, Instant now) {
         Objects.requireNonNull(now, "Current time must not be null");
-        return new ModelGroup(id, ownerUserId, name, modelWhitelist, modelDailyLimits, now, now);
+        return new ModelGroup(id, ownerUserId, name, blockedModels, modelDailyLimits, now, now);
     }
 
     public static ModelGroup rehydrate(ModelGroupId id, UserAccountId ownerUserId, ModelGroupName name,
-                                       ModelWhitelist modelWhitelist, ModelDailyLimits modelDailyLimits,
+                                       BlockedModels blockedModels, ModelDailyLimits modelDailyLimits,
                                        Instant createdAt, Instant updatedAt) {
-        return new ModelGroup(id, ownerUserId, name, modelWhitelist, modelDailyLimits, createdAt, updatedAt);
+        return new ModelGroup(id, ownerUserId, name, blockedModels, modelDailyLimits, createdAt, updatedAt);
     }
 
-    public void update(ModelGroupName name, ModelWhitelist modelWhitelist, ModelDailyLimits modelDailyLimits,
+    public void update(ModelGroupName name, BlockedModels blockedModels, ModelDailyLimits modelDailyLimits,
                        Instant now) {
         Objects.requireNonNull(name, "Model group name must not be null");
-        Objects.requireNonNull(modelWhitelist, "Model whitelist must not be null");
+        Objects.requireNonNull(blockedModels, "Blocked models must not be null");
         Objects.requireNonNull(modelDailyLimits, "Model daily limits must not be null");
         Objects.requireNonNull(now, "Current time must not be null");
-        if (this.name.equals(name) && this.modelWhitelist.equals(modelWhitelist)
+        if (this.name.equals(name) && this.blockedModels.equals(blockedModels)
                 && this.modelDailyLimits.equals(modelDailyLimits)) {
             return;
         }
         this.name = name;
-        this.modelWhitelist = modelWhitelist;
+        this.blockedModels = blockedModels;
         this.modelDailyLimits = modelDailyLimits;
         this.updatedAt = now;
     }
@@ -111,7 +111,7 @@ public final class ModelGroup {
     public ModelGroupId getId() { return id; }
     public UserAccountId getOwnerUserId() { return ownerUserId; }
     public ModelGroupName getName() { return name; }
-    public ModelWhitelist getModelWhitelist() { return modelWhitelist; }
+    public BlockedModels getBlockedModels() { return blockedModels; }
     public ModelDailyLimits getModelDailyLimits() { return modelDailyLimits; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

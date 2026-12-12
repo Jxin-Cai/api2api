@@ -75,12 +75,12 @@ export function ModelGroupTablePanel({ modelOptions }: ModelGroupTablePanelProps
       ),
     },
     {
-      title: '已配置的模型',
-      dataIndex: 'modelWhitelist',
-      key: 'modelWhitelist',
+      title: '不可用模型',
+      dataIndex: 'blockedModels',
+      key: 'blockedModels',
       render: (models: string[]): ReactElement => (
         <Space size={[4, 6]} wrap>
-          {models.length === 0 ? <Typography.Text type="secondary">全部禁用</Typography.Text> : models.slice(0, 4).map((model) => <Tag key={model}>{model}</Tag>)}
+          {models.length === 0 ? <Typography.Text type="secondary">未排除</Typography.Text> : models.slice(0, 4).map((model) => <Tag key={model} color="red">{model}</Tag>)}
           {models.length > 4 ? <Tooltip title={models.slice(4).join(', ')}><Tag>+{models.length - 4}</Tag></Tooltip> : null}
         </Space>
       ),
@@ -99,23 +99,12 @@ export function ModelGroupTablePanel({ modelOptions }: ModelGroupTablePanelProps
     {
       title: '当前支持',
       key: 'effectiveModels',
-      render: (_: unknown, group): ReactElement => {
-        const effective = new Set(group.effectiveModels);
-        const unavailable = group.modelWhitelist.filter((model) => !effective.has(model));
-        return (
-          <Space direction="vertical" size={4}>
-            <Space size={[4, 6]} wrap>
-              {group.effectiveModels.length === 0 ? <Typography.Text type="secondary">暂无有效支持</Typography.Text> : group.effectiveModels.slice(0, 4).map((model) => <Tag key={model} color="green">{model}</Tag>)}
-              {group.effectiveModels.length > 4 ? <Tooltip title={group.effectiveModels.slice(4).join(', ')}><Tag>+{group.effectiveModels.length - 4}</Tag></Tooltip> : null}
-            </Space>
-            {unavailable.length > 0 ? (
-              <Tooltip title={`${unavailable.join(', ')}：暂无可用渠道，配置已保留，渠道恢复支持后自动生效。`}>
-                <Typography.Text type="secondary">{unavailable.length} 个模型暂不可用</Typography.Text>
-              </Tooltip>
-            ) : null}
-          </Space>
-        );
-      },
+      render: (_: unknown, group): ReactElement => (
+        <Space size={[4, 6]} wrap>
+          {group.effectiveModels.length === 0 ? <Typography.Text type="secondary">暂无有效支持</Typography.Text> : group.effectiveModels.slice(0, 4).map((model) => <Tag key={model} color="green">{model}</Tag>)}
+          {group.effectiveModels.length > 4 ? <Tooltip title={group.effectiveModels.slice(4).join(', ')}><Tag>+{group.effectiveModels.length - 4}</Tag></Tooltip> : null}
+        </Space>
+      ),
     },
     {
       title: '已绑定 Key',
@@ -146,7 +135,7 @@ export function ModelGroupTablePanel({ modelOptions }: ModelGroupTablePanelProps
 
   return (
     <>
-      <Alert type="info" showIcon message="分组集中管理模型权限" description="每个 API Key 绑定一个分组。渠道默认全部可用，包括之后新建的渠道；不可用渠道不参与该分组的路由。当前支持取模型白名单与可用渠道所支持模型的交集；渠道禁用时保留配置，重新启用后自动恢复。在“限流”页设置分组共享额度；Key 每日上限由用户在前台 API Key 配置中设置。" style={{ marginBottom: 16, background: token.colorBgContainer, borderColor: token.colorBorder }} />
+      <Alert type="info" showIcon message="分组集中管理模型权限" description="每个 API Key 绑定一个分组。只需选择要排除的模型和渠道，新增模型和渠道默认可用。“当前支持”列出排除后仍有可用渠道的模型。" style={{ marginBottom: 16, background: token.colorBgContainer, borderColor: token.colorBorder }} />
       <Card className="api-credential-table-card">
         <div className="api-credential-toolbar">
           <div className="api-credential-toolbar__copy">

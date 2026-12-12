@@ -14,9 +14,9 @@ import com.api2api.domain.credential.model.ApiCredential;
 import com.api2api.domain.credential.model.ApiCredentialId;
 import com.api2api.domain.credential.model.ApiCredentialName;
 import com.api2api.domain.credential.model.ApiKeyPreview;
+import com.api2api.domain.credential.model.BlockedModels;
 import com.api2api.domain.credential.model.EncryptedApiKeyMaterial;
 import com.api2api.domain.credential.model.ModelGroupId;
-import com.api2api.domain.credential.model.ModelWhitelist;
 import com.api2api.domain.credential.model.TokenLimit;
 import com.api2api.domain.credential.repository.ApiCredentialRepository;
 import com.api2api.domain.credential.repository.ModelGroupRepository;
@@ -81,7 +81,7 @@ class ResponsesImageRoutingTest {
         when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         when(quotas.lockCredential(any())).thenAnswer(call -> call.getArgument(0));
         group = com.api2api.domain.credential.model.ModelGroup.create(ModelGroupId.of(1L), UserAccountId.of(1L),
-                com.api2api.domain.credential.model.ModelGroupName.of("image-test"), ModelWhitelist.empty(),
+                com.api2api.domain.credential.model.ModelGroupName.of("image-test"), BlockedModels.empty(),
                 com.api2api.domain.credential.model.ModelDailyLimits.empty(), NOW);
         when(groups.findById(ModelGroupId.of(1L))).thenReturn(Optional.of(group));
         GatewayInvocationApplicationService gateway = new GatewayInvocationApplicationService(credentials,
@@ -270,11 +270,11 @@ class ResponsesImageRoutingTest {
 
     private ApiCredential credential(boolean allowImages, TokenLimit limit) {
         Set<com.api2api.domain.credential.model.ModelName> models = allowImages
-                ? Set.of(com.api2api.domain.credential.model.ModelName.of("gpt-5.6-sol"), com.api2api.domain.credential.model.ModelName.of("gpt-image-2.5"))
-                : Set.of(com.api2api.domain.credential.model.ModelName.of("gpt-5.6-sol"));
+                ? Set.of()
+                : Set.of(com.api2api.domain.credential.model.ModelName.of("gpt-image-2.5"));
         return ApiCredential.create(ApiCredentialId.of(1L), UserAccountId.of(1L), ApiCredentialName.of("test"),
                 new GatewayApiKeyHashHelper().hashBearerToken("Bearer test-key"), ApiKeyPreview.of("test-key"),
-                EncryptedApiKeyMaterial.unavailable(), ModelGroupId.of(1L), ModelWhitelist.of(models), limit, NOW);
+                EncryptedApiKeyMaterial.unavailable(), ModelGroupId.of(1L), BlockedModels.of(models), limit, NOW);
     }
 
     private ProviderChannel channel(long id, int priority) {

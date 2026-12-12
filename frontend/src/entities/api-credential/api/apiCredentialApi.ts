@@ -22,7 +22,7 @@ interface ApiCredentialBackendResponse {
   id: string | number;
   name?: string;
   modelGroupId?: string | number;
-  modelWhitelist?: string[];
+  blockedModels?: string[];
   rateLimitedModels?: string[];
   tokenLimit?: number;
   consumedTokens?: number;
@@ -42,7 +42,7 @@ function normalizeCredential(raw: ApiCredentialBackendResponse): ApiCredentialRe
     id: String(raw.id),
     name: raw.name ?? '',
     modelGroupId: String(raw.modelGroupId ?? ''),
-    modelWhitelist: raw.modelWhitelist ?? [],
+    blockedModels: raw.blockedModels ?? [],
     rateLimitedModels: raw.rateLimitedModels ?? [],
     tokenLimit: Number(raw.tokenLimit ?? 0),
     consumedTokens: Number(raw.consumedTokens ?? 0),

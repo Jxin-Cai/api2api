@@ -15,8 +15,8 @@ public class ModelGroupRequest {
     @NotBlank(message = "Model group name must not be blank")
     private String name;
 
-    @NotNull(message = "Model whitelist must not be null")
-    private List<String> modelWhitelist;
+    @NotNull(message = "Blocked models must not be null")
+    private List<@NotBlank String> blockedModels;
 
     @NotNull(message = "Blocked channels must not be null")
     private List<@NotNull @jakarta.validation.constraints.Positive Long> blockedChannelIds;

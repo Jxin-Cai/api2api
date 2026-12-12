@@ -11,7 +11,7 @@ interface Props {
   onClose: () => void;
   onSaved: (group: ModelGroupResponse) => void;
 }
-const EMPTY: SaveModelGroupRequest = { name: '', modelWhitelist: [], blockedChannelIds: [] };
+const EMPTY: SaveModelGroupRequest = { name: '', blockedModels: [], blockedChannelIds: [] };
 
 export function ModelGroupFormModal({ state, modelOptions, onClose, onSaved }: Props) {
   const { createMutation, updateMutation } = useModelGroupMutations();
@@ -26,7 +26,7 @@ export function ModelGroupFormModal({ state, modelOptions, onClose, onSaved }: P
     resetUpdate();
     setForm(state.mode === 'create' ? EMPTY : {
       name: state.mode === 'copy' ? state.name : state.group.name,
-      modelWhitelist: [...state.group.modelWhitelist],
+      blockedModels: [...state.group.blockedModels],
       blockedChannelIds: [...state.group.blockedChannelIds],
     });
   }, [state, resetCreate, resetUpdate]);
@@ -52,8 +52,11 @@ export function ModelGroupFormModal({ state, modelOptions, onClose, onSaved }: P
         <Form.Item label="分组名称" htmlFor="model-group-name" required>
           <Input id="model-group-name" autoFocus value={form.name} maxLength={100} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="例如：标准模型" disabled={mutation.isPending} />
         </Form.Item>
-        <Form.Item label="允许的模型" htmlFor="model-group-models" extra="留空表示禁止调用所有模型。渠道暂不可用时，保留分组配置。">
-          <Select id="model-group-models" mode="tags" value={form.modelWhitelist} options={modelOptions} onChange={(modelWhitelist: string[]) => setForm({ ...form, modelWhitelist })} placeholder="选择或输入模型名" disabled={mutation.isPending} />
+        <Form.Item label="不可用模型" htmlFor="model-group-models" extra="选中的模型将禁止调用。留空不限制模型，后续新增的模型默认可用。">
+          <Select id="model-group-models" mode="tags" allowClear showSearch optionFilterProp="label"
+            value={form.blockedModels} options={modelOptions} disabled={mutation.isPending}
+            onChange={(blockedModels: string[]) => setForm({ ...form, blockedModels })}
+            placeholder="选择或输入要排除的模型名" />
         </Form.Item>
         <Form.Item label="不可用渠道" htmlFor="model-group-channels" extra="默认全部渠道可用，包括之后新建的渠道。这里选出的渠道不参与该分组的路由。">
           <Select id="model-group-channels" mode="multiple" allowClear showSearch optionFilterProp="label"

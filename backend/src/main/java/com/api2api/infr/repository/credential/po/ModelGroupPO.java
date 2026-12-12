@@ -15,7 +15,7 @@ public class ModelGroupPO {
     private Long id;
     private Long ownerUserId;
     private String name;
-    private String modelWhitelist;
+    private String blockedModels;
     private String modelDailyLimits;
     private Set<Long> blockedChannelIds;
     private Instant createdAt;

@@ -55,7 +55,7 @@ class GatewayProtocolExceptionAdviceTest {
         MockHttpServletRequest request = requestFor("/v1/messages");
 
         ResponseEntity<String> response = advice.handleBadRequest(
-                new IllegalStateException("MODEL_NOT_ALLOWED: requested model is not allowed by API credential whitelist"),
+                new IllegalStateException("MODEL_NOT_ALLOWED: requested model is blocked by the model group"),
                 request
         );
 

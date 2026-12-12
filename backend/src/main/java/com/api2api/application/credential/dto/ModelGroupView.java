@@ -6,7 +6,6 @@ import java.math.BigDecimal;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /** Configured permissions plus current provider support and today's per-model consumption. */
 public record ModelGroupView(
@@ -26,9 +25,7 @@ public record ModelGroupView(
     public static ModelGroupView of(ModelGroup group, Map<ModelName, BigDecimal> todayUsageByModel,
                                     Set<ModelName> availableModels) {
         Map<ModelName, BigDecimal> usage = todayUsageByModel == null ? Map.of() : todayUsageByModel;
-        Set<ModelName> effectiveModels = group.getModelWhitelist().models().stream()
-                .filter(availableModels::contains)
-                .collect(Collectors.toUnmodifiableSet());
+        Set<ModelName> effectiveModels = group.getBlockedModels().filterAllowed(availableModels);
         return new ModelGroupView(group, usage, group.rateLimitedModels(usage), effectiveModels);
     }
 }

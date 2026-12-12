@@ -22,7 +22,7 @@ public interface ApiCredentialRepository {
     void save(ApiCredential apiCredential);
 
     /**
-     * Loads a complete API credential aggregate by id, including owner, status, whitelist, token limit and display data.
+     * Loads a complete API credential aggregate by id, including owner, status, exclusions, token limit and display data.
      * Returns {@link Optional#empty()} when no API credential exists for the id.
      * Invalid ids should be rejected by the {@link ApiCredentialId} value object before repository access.
      *

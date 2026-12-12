@@ -25,7 +25,7 @@ public class ApiCredentialPO {
     private String keyMaterialNonce;
     private int keyMaterialVersion;
     private Long modelGroupId;
-    private String modelWhitelist;
+    private String blockedModels;
     private long tokenLimit;
     private String status;
     private Instant lastUsedTime;

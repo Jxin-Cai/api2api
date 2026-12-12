@@ -18,7 +18,7 @@ public final class ApiCredential {
     private final ApiKeyPreview keyPreview;
     private final EncryptedApiKeyMaterial encryptedKeyMaterial;
     private ModelGroupId modelGroupId;
-    private ModelWhitelist modelWhitelist;
+    private BlockedModels blockedModels;
     private TokenLimit tokenLimit;
     private ApiCredentialStatus status;
     private Instant lastUsedAt;
@@ -33,7 +33,7 @@ public final class ApiCredential {
             ApiKeyPreview keyPreview,
             EncryptedApiKeyMaterial encryptedKeyMaterial,
             ModelGroupId modelGroupId,
-            ModelWhitelist modelWhitelist,
+            BlockedModels blockedModels,
             TokenLimit tokenLimit,
             ApiCredentialStatus status,
             Instant lastUsedAt,
@@ -47,7 +47,7 @@ public final class ApiCredential {
         this.keyPreview = Objects.requireNonNull(keyPreview, "API key preview must not be null");
         this.encryptedKeyMaterial = Objects.requireNonNull(encryptedKeyMaterial, "Encrypted API key material must not be null");
         this.modelGroupId = Objects.requireNonNull(modelGroupId, "Model group id must not be null");
-        this.modelWhitelist = Objects.requireNonNull(modelWhitelist, "Model whitelist must not be null");
+        this.blockedModels = Objects.requireNonNull(blockedModels, "Blocked models must not be null");
         this.tokenLimit = Objects.requireNonNull(tokenLimit, "Token limit must not be null");
         this.status = Objects.requireNonNull(status, "API credential status must not be null");
         this.createdAt = Objects.requireNonNull(createdAt, "Created time must not be null");
@@ -66,7 +66,7 @@ public final class ApiCredential {
             ApiKeyPreview keyPreview,
             EncryptedApiKeyMaterial encryptedKeyMaterial,
             ModelGroupId modelGroupId,
-            ModelWhitelist modelWhitelist,
+            BlockedModels blockedModels,
             TokenLimit tokenLimit,
             Instant now
     ) {
@@ -79,7 +79,7 @@ public final class ApiCredential {
                 keyPreview,
                 encryptedKeyMaterial,
                 modelGroupId,
-                modelWhitelist,
+                blockedModels,
                 tokenLimit,
                 ApiCredentialStatus.ACTIVE,
                 null,
@@ -96,7 +96,7 @@ public final class ApiCredential {
             ApiKeyPreview keyPreview,
             EncryptedApiKeyMaterial encryptedKeyMaterial,
             ModelGroupId modelGroupId,
-            ModelWhitelist modelWhitelist,
+            BlockedModels blockedModels,
             TokenLimit tokenLimit,
             ApiCredentialStatus status,
             Instant lastUsedAt,
@@ -111,7 +111,7 @@ public final class ApiCredential {
                 keyPreview,
                 encryptedKeyMaterial,
                 modelGroupId,
-                modelWhitelist,
+                blockedModels,
                 tokenLimit,
                 status,
                 lastUsedAt,
@@ -130,15 +130,15 @@ public final class ApiCredential {
         this.updatedAt = now;
     }
 
-    public void changeModelGroup(ModelGroupId modelGroupId, ModelWhitelist whitelist, Instant now) {
+    public void changeModelGroup(ModelGroupId modelGroupId, BlockedModels exclusions, Instant now) {
         Objects.requireNonNull(modelGroupId, "Model group id must not be null");
-        Objects.requireNonNull(whitelist, "Resolved model whitelist must not be null");
+        Objects.requireNonNull(exclusions, "Resolved model blocklist must not be null");
         Objects.requireNonNull(now, "Current time must not be null");
         if (this.modelGroupId.equals(modelGroupId)) {
             return;
         }
         this.modelGroupId = modelGroupId;
-        this.modelWhitelist = whitelist;
+        this.blockedModels = exclusions;
         this.updatedAt = now;
     }
 
@@ -197,12 +197,12 @@ public final class ApiCredential {
 
     public boolean allowsModel(ModelName requestedModel) {
         Objects.requireNonNull(requestedModel, "Requested model must not be null");
-        return this.modelWhitelist.contains(requestedModel);
+        return this.blockedModels.allows(requestedModel);
     }
 
     public void assertModelAllowed(ModelName requestedModel) {
         if (!allowsModel(requestedModel)) {
-            throw new IllegalStateException("MODEL_NOT_ALLOWED: requested model is not allowed by API credential whitelist");
+            throw new IllegalStateException("MODEL_NOT_ALLOWED: requested model is blocked by the model group");
         }
     }
 
@@ -278,8 +278,8 @@ public final class ApiCredential {
         return encryptedKeyMaterial;
     }
 
-    public ModelWhitelist getModelWhitelist() {
-        return modelWhitelist;
+    public BlockedModels getBlockedModels() {
+        return blockedModels;
     }
 
     public ModelGroupId getModelGroupId() {

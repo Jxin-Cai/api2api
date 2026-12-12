@@ -1,6 +1,7 @@
 package com.api2api.application.quota;
 
 import com.api2api.application.BusinessException;
+import com.api2api.application.channel.ProviderModelAvailabilityService;
 import com.api2api.domain.credential.model.ApiCredential;
 import com.api2api.domain.credential.model.ModelName;
 import com.api2api.domain.credential.repository.ApiCredentialRepository;
@@ -18,6 +19,7 @@ public class TokenQuotaService {
     private final TokenQuotaRepository repository;
     private final ApiCredentialRepository credentials;
     private final TokenQuotaWindow windows;
+    private final ProviderModelAvailabilityService availability;
 
     /** Runs inside gateway admission's short transaction, before reserving in-flight usage. */
     @Transactional(propagation = Propagation.MANDATORY)
@@ -44,8 +46,11 @@ public class TokenQuotaService {
         Set<ModelName> limited = new LinkedHashSet<>();
         for (TokenQuotaRule rule : repository.findApplicable(credential.getModelGroupId().value(), credential.getId().value())) {
             if (!rule.enabled() || repository.consumed(rule, windows.current(rule.period())).compareTo(rule.limitTokens()) < 0) continue;
-            if (rule.model().isEmpty()) limited.addAll(credential.getModelWhitelist().getModels());
-            else if (credential.getModelWhitelist().getModels().contains(ModelName.of(rule.model()))) limited.add(ModelName.of(rule.model()));
+            if (rule.model().isEmpty()) {
+                return credential.getBlockedModels().filterAllowed(availability.availableModels(credential.getModelGroupId()));
+            }
+            ModelName model = ModelName.of(rule.model());
+            if (credential.allowsModel(model)) limited.add(model);
         }
         return Set.copyOf(limited);
     }

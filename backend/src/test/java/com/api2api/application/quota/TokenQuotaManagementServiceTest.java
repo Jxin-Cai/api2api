@@ -266,6 +266,6 @@ class TokenQuotaManagementServiceTest {
     private ApiCredential credential() {
         return ApiCredential.create(ApiCredentialId.of(10L), owner, ApiCredentialName.of("my-key"),
                 ApiKeyHash.of("a".repeat(64)), ApiKeyPreview.of("test-preview"), EncryptedApiKeyMaterial.unavailable(),
-                ModelGroupId.of(20L), ModelWhitelist.of(java.util.Set.of(ModelName.of("model-a"))), TokenLimit.unlimited(), NOW);
+                ModelGroupId.of(20L), BlockedModels.of(java.util.Set.of(ModelName.of("unapproved"))), TokenLimit.unlimited(), NOW);
     }
 }

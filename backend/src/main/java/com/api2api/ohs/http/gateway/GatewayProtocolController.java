@@ -84,8 +84,7 @@ public class GatewayProtocolController {
         ApiCredential credential = apiCredentialApplicationService.authenticateForModelListing(keyHash);
         Set<ModelName> availableModels = modelAvailabilityService.availableModels(credential.getModelGroupId());
         long createdAt = credential.getCreatedAt().getEpochSecond();
-        List<GatewayModelResponse> models = credential.getModelWhitelist().models().stream()
-                .filter(availableModels::contains)
+        List<GatewayModelResponse> models = credential.getBlockedModels().filterAllowed(availableModels).stream()
                 .map(ModelName::value)
                 .sorted()
                 .map(model -> new GatewayModelResponse(

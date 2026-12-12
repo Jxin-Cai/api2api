@@ -16,8 +16,8 @@ import com.api2api.application.gateway.GatewayInvocationApplicationService;
 import com.api2api.application.gateway.MultipartFormPayloadCodec;
 import com.api2api.domain.credential.model.ApiCredential;
 import com.api2api.domain.credential.model.ApiKeyHash;
+import com.api2api.domain.credential.model.BlockedModels;
 import com.api2api.domain.credential.model.ModelName;
-import com.api2api.domain.credential.model.ModelWhitelist;
 import com.api2api.infr.protocol.contract.ProtocolContractRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
@@ -53,11 +53,10 @@ class GatewayProtocolControllerTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"/v1/model", "/v1/models"})
-    void test_returns_only_supported_whitelisted_models_when_api_key_is_valid(String path) throws Exception {
+    void test_returns_only_supported_unblocked_models_when_api_key_is_valid(String path) throws Exception {
         // Arrange
-        when(credential.getModelWhitelist()).thenReturn(ModelWhitelist.of(Set.of(
-                ModelName.of("gpt-4.1"),
-                ModelName.of("claude-sonnet-4"),
+        when(credential.getBlockedModels()).thenReturn(BlockedModels.of(Set.of(
+                ModelName.of("not-allowed"),
                 ModelName.of("unsupported-model")
         )));
         when(availability.availableModels(com.api2api.domain.credential.model.ModelGroupId.of(2L))).thenReturn(Set.of(
@@ -77,9 +76,9 @@ class GatewayProtocolControllerTest {
     }
 
     @Test
-    void test_returns_empty_list_when_no_provider_supports_whitelisted_models() {
+    void test_returns_empty_list_when_no_provider_is_available() {
         // Arrange
-        when(credential.getModelWhitelist()).thenReturn(ModelWhitelist.of(Set.of(ModelName.of("configured"))));
+        when(credential.getBlockedModels()).thenReturn(BlockedModels.of(Set.of(ModelName.of("configured"))));
         when(availability.availableModels(com.api2api.domain.credential.model.ModelGroupId.of(2L))).thenReturn(Set.of());
 
         // Act
@@ -92,7 +91,7 @@ class GatewayProtocolControllerTest {
     @Test
     void test_returns_empty_list_when_group_forbids_all_models() {
         // Arrange
-        when(credential.getModelWhitelist()).thenReturn(ModelWhitelist.empty());
+        when(credential.getBlockedModels()).thenReturn(BlockedModels.of(Set.of(ModelName.of("supported"))));
         when(availability.availableModels(com.api2api.domain.credential.model.ModelGroupId.of(2L))).thenReturn(Set.of(ModelName.of("supported")));
 
         // Act
@@ -106,7 +105,7 @@ class GatewayProtocolControllerTest {
     void test_refreshes_model_list_when_provider_support_changes() {
         // Arrange
         ModelName model = ModelName.of("configured");
-        when(credential.getModelWhitelist()).thenReturn(ModelWhitelist.of(Set.of(model)));
+        when(credential.getBlockedModels()).thenReturn(BlockedModels.empty());
         when(availability.availableModels(com.api2api.domain.credential.model.ModelGroupId.of(2L))).thenReturn(Set.of(model)).thenReturn(Set.of()).thenReturn(Set.of(model));
 
         // Act

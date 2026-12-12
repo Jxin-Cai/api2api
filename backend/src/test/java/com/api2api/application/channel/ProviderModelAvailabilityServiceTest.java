@@ -365,7 +365,7 @@ class ProviderModelAvailabilityServiceTest {
     private com.api2api.domain.credential.model.ModelGroup groupBlocking(Set<ProviderChannelId> ids) {
         var group = com.api2api.domain.credential.model.ModelGroup.create(
                 com.api2api.domain.credential.model.ModelGroupId.of(10L), com.api2api.domain.user.model.UserAccountId.of(1L),
-                com.api2api.domain.credential.model.ModelGroupName.of("restricted"), com.api2api.domain.credential.model.ModelWhitelist.of(Set.of(MODEL)),
+                com.api2api.domain.credential.model.ModelGroupName.of("restricted"), com.api2api.domain.credential.model.BlockedModels.empty(),
                 com.api2api.domain.credential.model.ModelDailyLimits.empty(), NOW);
         group.changeBlockedChannels(ids, NOW);
         return group;

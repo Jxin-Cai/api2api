@@ -80,7 +80,7 @@ public class ApiCredentialApplicationService {
                 command.getKeyPreview(),
                 command.getEncryptedKeyMaterial(),
                 modelGroup.getId(),
-                modelGroup.getModelWhitelist(),
+                modelGroup.getBlockedModels(),
                 TokenLimit.unlimited(),
                 now()
         );
@@ -158,7 +158,7 @@ public class ApiCredentialApplicationService {
         ApiCredential apiCredential = loadCredential(command.getApiCredentialId());
         apiCredential.assertOwnedBy(command.getOwnerUserId());
         ModelGroup modelGroup = loadModelGroup(command.getModelGroupId());
-        apiCredential.changeModelGroup(modelGroup.getId(), modelGroup.getModelWhitelist(), now());
+        apiCredential.changeModelGroup(modelGroup.getId(), modelGroup.getBlockedModels(), now());
         apiCredentialRepository.save(apiCredential);
         return apiCredential;
     }

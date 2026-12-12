@@ -38,7 +38,7 @@ export function QuotaFormModal({ open, rule, targets, onClose }: Props) {
             options={targets.filter((item) => item.scope === 'MODEL_GROUP').map((item) => ({ value: item.id, label: `${item.name} · ${item.id}` }))} />
         </Form.Item>
         <Form.Item name="model" label="统计模型" extra="默认汇总全部模型的用量；也可单独限制某个模型。">
-          <Select showSearch optionFilterProp="label" options={[{ label: '全部模型合计', value: '' }, ...Array.from(new Set([...(group?.modelWhitelist ?? []), ...(rule?.model ? [rule.model] : [])])).map((model) => ({ label: model, value: model }))]} />
+          <Select showSearch optionFilterProp="label" options={[{ label: '全部模型合计', value: '' }, ...Array.from(new Set([...(group?.effectiveModels ?? []), ...(rule?.model ? [rule.model] : [])])).map((model) => ({ label: model, value: model }))]} />
         </Form.Item>
         <Form.Item name="period" label="额度周期" rules={[{ required: true }]}>
           <Select options={Object.entries(PERIOD_LABELS).map(([value, label]) => ({ value, label }))} />

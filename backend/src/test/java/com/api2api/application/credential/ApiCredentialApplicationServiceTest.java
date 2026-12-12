@@ -12,12 +12,12 @@ import com.api2api.application.credential.dto.ApiCredentialUsageView;
 import com.api2api.domain.credential.model.ApiCredential;
 import com.api2api.domain.credential.model.ApiCredentialId;
 import com.api2api.domain.credential.model.ApiKeyHash;
+import com.api2api.domain.credential.model.BlockedModels;
 import com.api2api.domain.credential.model.ModelDailyLimits;
 import com.api2api.domain.credential.model.ModelGroup;
 import com.api2api.domain.credential.model.ModelGroupId;
 import com.api2api.domain.credential.model.ModelGroupName;
 import com.api2api.domain.credential.model.ModelName;
-import com.api2api.domain.credential.model.ModelWhitelist;
 import com.api2api.domain.credential.repository.ApiCredentialRepository;
 import com.api2api.domain.credential.repository.ModelGroupRepository;
 import com.api2api.domain.usage.model.UsageTimeRange;
@@ -39,7 +39,7 @@ import org.junit.jupiter.api.Test;
 class ApiCredentialApplicationServiceTest {
 
     @Test
-    void test_returns_credential_whitelist_when_api_key_is_active() {
+    void test_returns_credential_exclusions_when_api_key_is_active() {
         // Arrange
         UserAccountRepository userAccountRepository = mock(UserAccountRepository.class);
         ApiCredentialRepository apiCredentialRepository = mock(ApiCredentialRepository.class);
@@ -170,7 +170,7 @@ class ApiCredentialApplicationServiceTest {
         Instant now = Instant.parse("2026-07-13T12:00:00Z");
         ModelGroup group = ModelGroup.create(
                 groupId, userAccountId, ModelGroupName.of("prod"),
-                ModelWhitelist.of(Set.of(cappedModel)),
+                BlockedModels.empty(),
                 ModelDailyLimits.of(Map.of(cappedModel, 1_000L)),
                 now
         );

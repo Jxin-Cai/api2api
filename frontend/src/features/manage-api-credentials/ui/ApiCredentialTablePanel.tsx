@@ -1,3 +1,4 @@
+import type { ModelGroupOption } from '@entities/model-group';
 import { CopyOutlined, EditOutlined, EllipsisOutlined } from '@ant-design/icons';
 import { App, Button, Card, Dropdown, Empty, Modal, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -17,7 +18,7 @@ import './ApiCredentialTablePanel.css';
 
 interface ApiCredentialTablePanelProps {
   /** 创建或编辑时可绑定的模型分组 */
-  groupOptions?: Array<{ label: string; value: string }>;
+  groupOptions?: ModelGroupOption[];
 }
 
 function isEnabled(credential: ApiCredentialResponse): boolean {
@@ -55,8 +56,8 @@ export function ApiCredentialTablePanel({ groupOptions = [] }: ApiCredentialTabl
     { actualTokens: 0, totalTokens: 0, todayActualTokens: 0, todayTotalTokens: 0 }
   ), [credentials]);
 
-  const groupNames = useMemo(
-    () => new Map(groupOptions.map((option) => [option.value, option.label])),
+  const groupsById = useMemo(
+    () => new Map(groupOptions.map((option) => [option.value, option])),
     [groupOptions]
   );
 
@@ -153,14 +154,14 @@ export function ApiCredentialTablePanel({ groupOptions = [] }: ApiCredentialTabl
       dataIndex: 'modelGroupId',
       key: 'modelGroupId',
       width: 180,
-      render: (groupId: string): ReactElement => <Tag color="blue">{groupNames.get(groupId) ?? groupId}</Tag>,
+      render: (groupId: string): ReactElement => <Tag color="blue">{groupsById.get(groupId)?.label ?? groupId}</Tag>,
     },
     {
-      title: '允许的模型',
-      dataIndex: 'modelWhitelist',
-      key: 'modelWhitelist',
+      title: '当前支持',
+      key: 'effectiveModels',
       width: 230,
-      render: (models: string[], credential: ApiCredentialResponse): ReactElement => {
+      render: (_: unknown, credential: ApiCredentialResponse): ReactElement => {
+        const models = groupsById.get(credential.modelGroupId)?.effectiveModels ?? [];
         const throttled = new Set(credential.rateLimitedModels);
         // 限流中的模型优先展示，避免被折叠进 +N 里
         const ordered = [...models].sort((left, right) => Number(throttled.has(right)) - Number(throttled.has(left)));
@@ -170,7 +171,7 @@ export function ApiCredentialTablePanel({ groupOptions = [] }: ApiCredentialTabl
               ? ordered.slice(0, 2).map((model) => (throttled.has(model)
                 ? <Tooltip key={model} title="分组或此 Key 的额度已达上限，调用将返回 429；额度由管理员配置"><Tag color="red">{model} · 限流中</Tag></Tooltip>
                 : <Tag key={model}>{model}</Tag>))
-              : <Typography.Text type="secondary">全部禁用</Typography.Text>}
+              : <Typography.Text type="secondary">暂无有效支持</Typography.Text>}
             {ordered.length > 2 ? <Tooltip title={ordered.slice(2).map((model) => (throttled.has(model) ? `${model}（限流中）` : model)).join(', ')}><Tag>+{ordered.length - 2}</Tag></Tooltip> : null}
           </div>
         );

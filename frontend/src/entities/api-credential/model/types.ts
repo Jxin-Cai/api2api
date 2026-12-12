@@ -4,7 +4,7 @@ export interface ApiCredentialResponse {
   id: string;
   name: string;
   modelGroupId: string;
-  modelWhitelist: string[];
+  blockedModels: string[];
   /** 因分组或 Key 周期额度耗尽而限流的模型 */
   rateLimitedModels: string[];
   tokenLimit: number;

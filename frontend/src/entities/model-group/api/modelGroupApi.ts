@@ -5,7 +5,7 @@ import type { ModelGroupListResponse, ModelGroupResponse, SaveModelGroupRequest 
 interface ModelGroupBackendResponse {
   id: string | number;
   name?: string;
-  modelWhitelist?: string[];
+  blockedModels?: string[];
   blockedChannelIds?: Array<string | number>;
   effectiveModels?: string[];
   modelDailyLimits?: Record<string, number | string>;
@@ -24,7 +24,7 @@ function normalizeGroup(group: ModelGroupBackendResponse): ModelGroupResponse {
   return {
     id: String(group.id),
     name: group.name ?? '',
-    modelWhitelist: group.modelWhitelist ?? [],
+    blockedModels: group.blockedModels ?? [],
     blockedChannelIds: (group.blockedChannelIds ?? []).map(String),
     effectiveModels: group.effectiveModels ?? [],
     modelDailyLimits: normalizeNumberMap(group.modelDailyLimits),

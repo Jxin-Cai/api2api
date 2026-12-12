@@ -7,7 +7,7 @@ import java.util.Objects;
  */
 public final class ModelName {
 
-    private static final int MAX_LENGTH = 128;
+    private static final int MAX_LENGTH = 255;
 
     private final String value;
 
@@ -17,7 +17,7 @@ public final class ModelName {
         }
         String trimmed = value.trim();
         if (trimmed.isEmpty() || trimmed.length() > MAX_LENGTH) {
-            throw new IllegalArgumentException("Model name length must be between 1 and 128");
+            throw new IllegalArgumentException("Model name length must be between 1 and 255");
         }
         this.value = trimmed;
     }

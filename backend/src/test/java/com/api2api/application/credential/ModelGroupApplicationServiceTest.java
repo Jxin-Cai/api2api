@@ -10,12 +10,12 @@ import static org.mockito.Mockito.when;
 import com.api2api.application.BusinessException;
 import com.api2api.application.channel.ProviderModelAvailabilityService;
 import com.api2api.application.credential.command.DeleteModelGroupCommand;
+import com.api2api.domain.credential.model.BlockedModels;
 import com.api2api.domain.credential.model.ModelDailyLimits;
 import com.api2api.domain.credential.model.ModelGroup;
 import com.api2api.domain.credential.model.ModelGroupId;
 import com.api2api.domain.credential.model.ModelGroupName;
 import com.api2api.domain.credential.model.ModelName;
-import com.api2api.domain.credential.model.ModelWhitelist;
 import com.api2api.domain.credential.repository.ModelGroupRepository;
 import com.api2api.domain.user.model.UserAccount;
 import com.api2api.domain.user.model.UserAccountId;
@@ -58,17 +58,17 @@ class ModelGroupApplicationServiceTest {
     }
 
     @Test
-    void test_returns_empty_support_when_group_whitelist_is_empty() {
+    void test_allows_all_supported_models_when_no_models_are_blocked() {
         // Arrange
         ModelGroup group = configuredGroup();
-        group.update(group.getName(), ModelWhitelist.empty(), ModelDailyLimits.empty(), NOW);
+        group.update(group.getName(), BlockedModels.empty(), ModelDailyLimits.empty(), NOW);
         when(availability.availableModels(group)).thenReturn(Set.of(MODEL));
 
         // Act
         var view = service.viewGroup(group);
 
         // Assert
-        assertThat(view.effectiveModels()).isEmpty();
+        assertThat(view.effectiveModels()).containsExactly(MODEL);
     }
 
     @Test
@@ -99,7 +99,7 @@ class ModelGroupApplicationServiceTest {
         var response = converter.toResponse(service.viewGroup(group));
 
         // Assert
-        assertThat(response.getModelWhitelist()).containsExactly(MODEL.value());
+        assertThat(response.getBlockedModels()).containsExactly("not-allowed");
         assertThat(response.getModelDailyLimits()).containsExactlyEntriesOf(Map.of(MODEL.value(), 100L));
         assertThat(response.getUpdatedAt()).isEqualTo(NOW);
         verify(groups, never()).save(group);
@@ -135,7 +135,7 @@ class ModelGroupApplicationServiceTest {
 
     private ModelGroup configuredGroup() {
         return ModelGroup.create(ModelGroupId.of(2L), owner, ModelGroupName.of("test-group"),
-                ModelWhitelist.of(Set.of(MODEL)), ModelDailyLimits.of(Map.of(MODEL, 100L)), NOW);
+                BlockedModels.of(Set.of(ModelName.of("not-allowed"))), ModelDailyLimits.of(Map.of(MODEL, 100L)), NOW);
     }
 
     @Test
