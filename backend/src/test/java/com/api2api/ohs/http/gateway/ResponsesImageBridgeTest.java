@@ -55,6 +55,15 @@ class ResponsesImageBridgeTest {
 
     @BeforeEach
     void setUp() {
+        configure(true);
+        when(gateway.invokeOutcome(any())).thenAnswer(invocation -> {
+            InvokeGatewayCommand command = invocation.getArgument(0);
+            calls.add(command);
+            return outcome(command, 200, command.getRequestProtocol() == ProtocolType.OPENAI_IMAGES ? imageResponse : plannerResponse, Map.of());
+        });
+    }
+
+    private void configure(boolean bridgeEnabled) {
         GatewayApiKeyHashHelper keyHelper = new GatewayApiKeyHashHelper();
         GatewayIdentifierHelper identifiers = new GatewayIdentifierHelper();
         GatewayRequestMapper requestMapper = new GatewayRequestMapper(keyHelper, identifiers);
@@ -65,17 +74,28 @@ class ResponsesImageBridgeTest {
                 gateway, mock(GatewayStreamingConversionPort.class), new StreamingPassthroughUsageExtractor(json));
         ResponsesImageBridge bridge = new ResponsesImageBridge(json, new ResponsesImagePayloadMapper(json, multipart),
                 gateway, requestMapper, identifiers, responses, contract, credentials,
-                streamingResponses, "gpt-image-2.5");
+                streamingResponses, "gpt-image-2.5", bridgeEnabled);
         GatewayProtocolController controller = new GatewayProtocolController(credentials, keyHelper, gateway,
                 requestMapper, responses, streamingResponses, contract,
                 mock(MultipartFormRequestReader.class), multipart, bridge,
                 mock(com.api2api.application.channel.ProviderModelAvailabilityService.class));
         mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GatewayProtocolExceptionAdvice(errors)).build();
-        when(gateway.invokeOutcome(any())).thenAnswer(invocation -> {
-            InvokeGatewayCommand command = invocation.getArgument(0);
-            calls.add(command);
-            return outcome(command, 200, command.getRequestProtocol() == ProtocolType.OPENAI_IMAGES ? imageResponse : plannerResponse, Map.of());
+    }
+
+    @Test
+    void test_preservesNativeImageRequest_when_bridgeDisabledForCodex() throws Exception {
+        // Arrange
+        configure(false);
+        String raw = forced().toPrettyString();
+        // Act
+        mvc.perform(post("/v1/responses").header("Authorization", "Bearer test-key")
+                .header("User-Agent", "codex_cli_rs/1.0").contentType(MediaType.APPLICATION_JSON).content(raw))
+                .andExpect(status().isOk());
+        // Assert
+        assertThat(calls).singleElement().satisfies(call -> {
+            assertThat(call.getRequestProtocol()).isEqualTo(ProtocolType.OPENAI_RESPONSES);
+            assertThat(call.getRequestBody()).isEqualTo(raw);
         });
     }
 

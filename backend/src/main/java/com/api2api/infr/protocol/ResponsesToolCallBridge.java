@@ -1,7 +1,9 @@
 package com.api2api.infr.protocol;
 
 import com.api2api.domain.protocol.model.ProtocolConversionException;
+import com.api2api.domain.protocol.model.ToolIdentity;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -32,7 +34,7 @@ final class ResponsesToolCallBridge {
     static String toClaudeToolUseId(JsonNode item) {
         String callId = item.path("call_id").asText(item.path("id").asText(""));
         if (!CUSTOM_TOOL_CALL.equals(item.path("type").asText(""))) {
-            return callId;
+            return callId.startsWith("fc_toolu_") || callId.startsWith("fc_call_") ? callId.substring(3) : callId;
         }
         return CUSTOM_TOOL_ID_PREFIX + Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(callId.getBytes(StandardCharsets.UTF_8));
@@ -57,6 +59,20 @@ final class ResponsesToolCallBridge {
                 : item.path("input").asText("");
         JsonNode input = parseToolInput(objectMapper, rawInput, CUSTOM_TOOL_CALL.equals(type));
         return sanitizeClaudeCodeToolInput(input, item.path("name").asText(""));
+    }
+
+    // A response can stop at the output limit in the middle of an argument. Keep the
+    // stop reason and other blocks, but never expose a partially parsed object.
+    static JsonNode responseToolInput(ObjectMapper mapper, JsonNode item) {
+        if (!FUNCTION_CALL.equals(item.path("type").asText())) return toClaudeToolInput(mapper, item);
+        try {
+            JsonNode parsed = mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readTree(item.path("arguments").asText(""));
+            return parsed != null && parsed.isObject()
+                    ? sanitizeClaudeCodeToolInput(parsed, item.path("name").asText()) : mapper.createObjectNode();
+        } catch (JsonProcessingException truncated) {
+            return mapper.createObjectNode();
+        }
     }
 
     static String toClaudeToolInputJson(ObjectMapper objectMapper, String name, String rawInput, boolean custom) {
@@ -121,8 +137,28 @@ final class ResponsesToolCallBridge {
         return sanitized;
     }
 
+    static void restore(ObjectNode call, ToolIdentity identity, ObjectMapper mapper) {
+        call.put("name", identity.name());
+        if (!identity.namespace().isEmpty()) call.put("namespace", identity.namespace());
+        if (identity.custom()) {
+            String arguments = call.path("arguments").asText("");
+            call.remove("arguments");
+            call.put("type", CUSTOM_TOOL_CALL);
+            call.put("input", customArguments(mapper, arguments));
+        }
+    }
+
+    static String customArguments(ObjectMapper mapper, String arguments) {
+        if (arguments.isBlank()) return "";
+        try {
+            return customInputValue(mapper.readTree(arguments));
+        } catch (JsonProcessingException incomplete) {
+            return arguments;
+        }
+    }
+
     private static String customInputValue(JsonNode input) {
-        if (input == null || input.isNull()) {
+        if (input == null || input.isNull() || (input.isObject() && input.isEmpty())) {
             return "";
         }
         if (input.isObject() && input.size() == 1 && input.path("input").isTextual()) {

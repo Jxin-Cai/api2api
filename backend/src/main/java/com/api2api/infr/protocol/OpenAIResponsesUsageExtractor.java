@@ -16,7 +16,7 @@ public class OpenAIResponsesUsageExtractor implements UnifiedUsageExtractor {
     @Override
     public UnifiedTokenUsage extract(JsonNode payload) {
         JsonNode usage = payload.path("usage");
-        if (usage.isMissingNode() || usage.isNull()) {
+        if (!usage.isObject()) {
             return UnifiedTokenUsage.unknown();
         }
         return extractUsage(usage);
@@ -31,15 +31,21 @@ public class OpenAIResponsesUsageExtractor implements UnifiedUsageExtractor {
                 usage.get("cache_creation_input_tokens")
         );
         long rawInputTokens = usage.path("input_tokens").asLong(0);
-        long inputTokens = Math.max(0, rawInputTokens - cacheReadTokens - cacheWriteTokens);
         long outputTokens = usage.path("output_tokens").asLong(0);
+        // Invalid provider counters must not turn an otherwise successful relay into a failure.
+        if (rawInputTokens < 0 || outputTokens < 0 || cacheReadTokens < 0 || cacheWriteTokens < 0
+                || cacheWriteTokens > Long.MAX_VALUE - cacheReadTokens
+                || Math.max(rawInputTokens, cacheReadTokens + cacheWriteTokens) > Long.MAX_VALUE - outputTokens) {
+            return UnifiedTokenUsage.unknown();
+        }
+        long inputTokens = Math.max(0, rawInputTokens - cacheReadTokens - cacheWriteTokens);
         return UnifiedTokenUsage.known(inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens);
     }
 
     private static long firstPresentLong(JsonNode... values) {
         for (JsonNode value : values) {
             if (value != null && !value.isNull() && !value.isMissingNode()) {
-                return Math.max(0, value.asLong(0));
+                return value.asLong(0);
             }
         }
         return 0;

@@ -98,7 +98,7 @@ class ResponsesImageRoutingTest {
                 new GatewayInvocationResponseMapper(json, new GatewayProtocolErrorBodyBuilder(json)),
                 new ProtocolContractRegistry(json), mock(ApiCredentialApplicationService.class),
                 new GatewayStreamingResponseMapper(gateway, mock(GatewayStreamingConversionPort.class),
-                        new StreamingPassthroughUsageExtractor(json)), "gpt-image-2.5");
+                        new StreamingPassthroughUsageExtractor(json)), "gpt-image-2.5", true);
         when(upstream.forward(any(), anyString(), anyBoolean(), any())).thenReturn(ProviderGatewayResponse.of(
                 ProtocolType.OPENAI_IMAGES, 200, Map.of(),
                 "{\"data\":[{\"b64_json\":\"aW1hZ2U=\"}],\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}", false));

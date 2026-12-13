@@ -17,6 +17,7 @@ import com.api2api.domain.protocol.model.ConversionPayload;
 import com.api2api.domain.protocol.model.ConversionRequirement;
 import com.api2api.domain.protocol.model.ConversionResult;
 import com.api2api.domain.protocol.model.ProtocolConversionDefinition;
+import com.api2api.domain.protocol.model.ProtocolConversionRouteContext;
 import com.api2api.domain.protocol.model.ProtocolConversionException;
 import com.api2api.domain.protocol.model.UnifiedTokenUsage;
 import com.api2api.domain.protocol.repository.ProtocolConversionDefinitionRepository;
@@ -462,7 +463,9 @@ public class GatewayInvocationApplicationService {
         ConversionResult responseConversion = protocolConversionService.convertResponse(
                 upstreamResponsePayload,
                 command.getRequestProtocol(),
-                conversionRequirement(invocation, candidate),
+                invocation.requirement().forRoute(new ProtocolConversionRouteContext(
+                        candidate.providerChannelId().value(), candidate.upstreamModel().value(),
+                        invocation.conversionTrace().requestConversion().tools())),
                 route.conversionDefinitions()
         );
         responseConversion = rewriteResponseModel(command, candidate, responseConversion);

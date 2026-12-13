@@ -14,8 +14,8 @@ class ProtocolConverterConfiguration {
     private final ProtocolConversionProperties protocolConversionProperties;
 
     @Bean
-    ProtocolMessageConverter openAIResponsesRequest(ProtocolJsonSupport json) {
-        return new OpenAIResponsesRequestConverter(json);
+    ProtocolMessageConverter openAIResponsesRequest() {
+        return new OpenAIResponsesRequestConverter();
     }
 
     @Bean

@@ -88,7 +88,12 @@ abstract class AbstractProtocolMessageConverter implements ProtocolMessageConver
         if (direction == ProtocolConversionDirection.RESPONSE) {
             usage = usageExtractor == null ? UnifiedTokenUsage.unknown() : usageExtractor.extract(source);
         }
-        return ProtocolConversionResult.of(sourceProtocol, targetProtocol, json.stringify(target, converterName()), false, usage);
+        var result = ProtocolConversionResult.of(sourceProtocol, targetProtocol, json.stringify(target, converterName()), false, usage);
+        return attachRequestContext(source, result);
+    }
+
+    protected ProtocolConversionResult attachRequestContext(JsonNode source, ProtocolConversionResult result) {
+        return result;
     }
 
     private String convertJsonString(String data, ProtocolConversionRequest requirement) {

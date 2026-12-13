@@ -49,11 +49,15 @@ public final class ConversionRequirement {
     }
 
     public ConversionRequirement forRoute(long providerChannelId, String upstreamModel) {
+        return forRoute(new ProtocolConversionRouteContext(providerChannelId, upstreamModel));
+    }
+
+    public ConversionRequirement forRoute(ProtocolConversionRouteContext route) {
         return new ConversionRequirement(
                 streaming,
                 toolCallingRequired,
                 reasoningRequired,
-                new ProtocolConversionRouteContext(providerChannelId, upstreamModel),
+                route,
                 anthropicBetaFeatures
         );
     }
@@ -64,7 +68,7 @@ public final class ConversionRequirement {
                 .withAnthropicBetaFeatures(anthropicBetaFeatures);
         return routeContext == null
                 ? request
-                : request.forRoute(routeContext.providerChannelId(), routeContext.upstreamModel());
+                : request.forRoute(routeContext);
     }
 
     public boolean streaming() {

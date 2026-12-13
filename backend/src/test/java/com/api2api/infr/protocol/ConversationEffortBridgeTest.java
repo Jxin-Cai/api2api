@@ -47,7 +47,7 @@ class ConversationEffortBridgeTest {
         // Arrange
         String body = responsesRequest(true).put("model", "gpt-6.1-sol").toString();
         ProtocolMessageConverter converter = new ProtocolConverterConfiguration(new ProtocolConversionProperties())
-                .openAIResponsesRequest(new ProtocolJsonSupport(mapper));
+                .openAIResponsesRequest();
 
         // Act
         String converted = converter.convert(ProtocolPayload.of(ProtocolType.OPENAI_RESPONSES, body, true),

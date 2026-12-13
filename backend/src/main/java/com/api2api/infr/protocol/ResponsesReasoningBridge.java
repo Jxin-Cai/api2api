@@ -51,6 +51,11 @@ final class ResponsesReasoningBridge {
                 text.append(part.path("text").asText());
             }
         }
+        if (text.isEmpty()) {
+            for (JsonNode part : item.path("content")) {
+                if ("reasoning_text".equals(part.path("type").asText())) text.append(part.path("text").asText(""));
+            }
+        }
         return text.toString();
     }
 

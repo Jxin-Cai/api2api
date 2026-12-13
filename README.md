@@ -205,7 +205,7 @@ curl http://localhost:8989/v1/responses \
 
 ### Responses 生图桥接
 
-`POST /v1/responses`（也支持 `/responses`）可以将 `image_generation` 工具调用桥接到 Images 渠道。
+`POST /v1/responses`（也支持 `/responses`）默认原样转发原生工具和历史，不自动为 Codex 注入工具。依赖本地 Images 渠道生图的部署请设置 `API2API_RESPONSES_IMAGE_BRIDGE_ENABLED=true` 并重启后端，恢复下述桥接行为。
 主模型与图片模型独立路由，调用 Key 的模型分组需要同时允许两者；图片渠道仍配置为 `OPENAI_IMAGES`。
 
 ```bash

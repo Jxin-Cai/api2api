@@ -112,7 +112,7 @@ class ClaudeMessagesOpenAIResponsesConversionTest {
         JsonNode mapped = objectMapper.readTree(result.body());
         assertThat(mapped.path("context_management").isMissingNode()).isTrue();
         assertThat(mapped.path("stream").asBoolean()).isTrue();
-        assertThat(mapped.at("/reasoning/effort").asText()).isEqualTo("high");
+        assertThat(mapped.at("/reasoning/effort").asText()).isEqualTo("medium");
         assertThat(mapped.at("/input/0/role").asText()).isEqualTo("user");
         assertThat(mapped.at("/input/0/content/0/text").asText()).isEqualTo("continue");
     }
@@ -174,6 +174,28 @@ class ClaudeMessagesOpenAIResponsesConversionTest {
     }
 
     @Test
+    void test_mapsCompletedWebSearchCall_when_responsesTargetsClaude() throws Exception {
+        ProtocolMessageConverter converter = new ProtocolConverterConfiguration(new ProtocolConversionProperties())
+                .openAIResponsesToClaudeMessagesResponse(new ProtocolJsonSupport(objectMapper),
+                        new OpenAIResponsesUsageExtractor(), new SseEventTransformer());
+        String body = """
+                {"id":"resp_1","model":"gpt-5.6","status":"completed","output":[
+                  {"type":"web_search_call","id":"ws_1","status":"completed",
+                   "action":{"type":"search","query":"weather","sources":[{"url":"https://example.com"}]}}
+                ],"usage":{"input_tokens":2,"output_tokens":3}}
+                """;
+
+        JsonNode mapped = objectMapper.readTree(converter.convert(
+                ProtocolPayload.of(ProtocolType.OPENAI_RESPONSES, body, false),
+                ProtocolConversionRequest.of(false, false, false)).body());
+
+        assertThat(mapped.at("/content/0/type").asText()).isEqualTo("server_tool_use");
+        assertThat(mapped.at("/content/0/input/query").asText()).isEqualTo("weather");
+        assertThat(mapped.at("/content/1/type").asText()).isEqualTo("web_search_tool_result");
+        assertThat(mapped.at("/content/1/content/0/url").asText()).isEqualTo("https://example.com");
+    }
+
+    @Test
     void test_mapsNonStreamingFunctionCall_when_responsesTargetsClaude() throws Exception {
         ProtocolJsonSupport json = new ProtocolJsonSupport(objectMapper);
         ProtocolMessageConverter converter = new ProtocolConverterConfiguration(new ProtocolConversionProperties())
@@ -211,7 +233,7 @@ class ClaudeMessagesOpenAIResponsesConversionTest {
     }
 
     @Test
-    void test_doesNotForceReasoningOrVerbosity_when_claudeDidNotRequestThem() throws Exception {
+    void test_usesReferenceReasoningAndVerbosity_when_claudeDidNotRequestThem() throws Exception {
         ProtocolJsonSupport json = new ProtocolJsonSupport(objectMapper);
         ProtocolMessageConverter converter = new ProtocolConverterConfiguration(new ProtocolConversionProperties())
                 .claudeMessagesToOpenAIResponsesRequest(json, new SseEventTransformer());
@@ -225,8 +247,8 @@ class ClaudeMessagesOpenAIResponsesConversionTest {
         );
 
         JsonNode mapped = objectMapper.readTree(result.body());
-        assertThat(mapped.path("reasoning").isMissingNode()).isTrue();
-        assertThat(mapped.path("text").isMissingNode()).isTrue();
+        assertThat(mapped.at("/reasoning/effort").asText()).isEqualTo("medium");
+        assertThat(mapped.at("/text/verbosity").asText()).isEqualTo("medium");
     }
 
     @Test
@@ -369,7 +391,7 @@ class ClaudeMessagesOpenAIResponsesConversionTest {
                 ProtocolConversionRequest.of(false, false, true)).body());
 
         // Assert
-        assertThat(mapped.at("/reasoning/effort").asText()).isEqualTo("high");
+        assertThat(mapped.at("/reasoning/effort").asText()).isEqualTo("medium");
         assertThat(mapped.at("/reasoning/summary").isMissingNode()).isTrue();
     }
 
@@ -540,7 +562,7 @@ class ClaudeMessagesOpenAIResponsesConversionTest {
     }
 
     @Test
-    void test_roundTripsProviderHostedToolState_when_opaqueClaudeSignatureIsUsed() throws Exception {
+    void test_roundTripsProviderHostedToolState_when_searchBlocksAreReplayed() throws Exception {
         ProtocolJsonSupport json = new ProtocolJsonSupport(objectMapper);
         ProtocolConverterConfiguration configuration = new ProtocolConverterConfiguration(new ProtocolConversionProperties());
         ProtocolMessageConverter responseConverter = configuration.openAIResponsesToClaudeMessagesResponse(
@@ -555,9 +577,10 @@ class ClaudeMessagesOpenAIResponsesConversionTest {
                 ProtocolPayload.of(ProtocolType.OPENAI_RESPONSES, responseBody, false),
                 ProtocolConversionRequest.of(false, true, false)).body());
 
-        String signature = claude.at("/content/0/signature").asText();
-        assertThat(signature).startsWith(ResponsesReasoningBridge.ITEM_SIGNATURE_PREFIX);
-        assertThat(claude.at("/content/1/text").asText()).isEqualTo("done");
+        assertThat(claude.at("/content/0/type").asText()).isEqualTo("server_tool_use");
+        assertThat(claude.at("/content/0/input/query").asText()).isEqualTo("docs");
+        assertThat(claude.at("/content/1/type").asText()).isEqualTo("web_search_tool_result");
+        assertThat(claude.at("/content/2/text").asText()).isEqualTo("done");
 
         ProtocolMessageConverter requestConverter = configuration.claudeMessagesToOpenAIResponsesRequest(
                 json, new SseEventTransformer());
@@ -679,7 +702,7 @@ class ClaudeMessagesOpenAIResponsesConversionTest {
     }
 
     @Test
-    void test_capsBudgetDerivedReasoningEffortAtHigh_when_thinkingBudgetExceedsHighThreshold() throws Exception {
+    void test_usesReferenceEffort_when_thinkingBudgetExceedsHighThreshold() throws Exception {
         // Arrange
         ProtocolJsonSupport json = new ProtocolJsonSupport(objectMapper);
         ProtocolMessageConverter converter = new ProtocolConverterConfiguration(new ProtocolConversionProperties())
@@ -695,7 +718,7 @@ class ClaudeMessagesOpenAIResponsesConversionTest {
                 ProtocolConversionRequest.of(false, false, true)).body());
 
         // Assert
-        assertThat(mapped.at("/reasoning/effort").asText()).isEqualTo("high");
+        assertThat(mapped.at("/reasoning/effort").asText()).isEqualTo("medium");
     }
 
     @Test
@@ -736,7 +759,7 @@ class ClaudeMessagesOpenAIResponsesConversionTest {
                 ProtocolConversionRequest.of(true, false, true)).body());
 
         // Assert
-        assertThat(mapped.at("/reasoning/effort").asText()).isEqualTo("high");
+        assertThat(mapped.at("/reasoning/effort").asText()).isEqualTo("medium");
     }
 
     @Test

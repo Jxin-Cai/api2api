@@ -141,7 +141,7 @@ class ClaudeResponsesCurrentSchemaTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"1,16", "15,16", "16,16", "17,17"})
+    @CsvSource({"1,128", "16,128", "127,128", "128,128", "129,129"})
     void test_preservesValidBudgetOrUsesMinimum_when_claudeSpecifiesPositiveLimit(int limit, int expected) throws Exception {
         ObjectNode request = request("gpt-6-astra").put("max_tokens", limit);
         assertThat(convert(request, false).path("max_output_tokens").asInt()).isEqualTo(expected);

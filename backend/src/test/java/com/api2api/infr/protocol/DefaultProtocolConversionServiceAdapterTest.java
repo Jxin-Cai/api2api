@@ -29,7 +29,7 @@ class DefaultProtocolConversionServiceAdapterTest {
 
     private final DefaultProtocolConversionServiceAdapter adapter =
             new DefaultProtocolConversionServiceAdapter(
-                    List.of(new OpenAIResponsesRequestConverter(new ProtocolJsonSupport(new ObjectMapper()))),
+                    List.of(new OpenAIResponsesRequestConverter()),
                     List.of(), new ObjectMapper());
 
     @Test
@@ -76,6 +76,21 @@ class DefaultProtocolConversionServiceAdapterTest {
     }
 
     @Test
+    void test_preservesNativeResponse_when_usageIsInvalid() {
+        // Arrange
+        String raw = " { \"id\":\"resp_1\", \"usage\":{\"output_tokens\":-1}, \"extra\":1.2300 } ";
+        var converter = new DefaultProtocolConversionServiceAdapter(List.of(),
+                List.of(new OpenAIResponsesUsageExtractor()), new ObjectMapper());
+        // Act
+        var result = converter.convertResponse(ProtocolPayload.of(ProtocolType.OPENAI_RESPONSES, raw, false),
+                ProtocolType.OPENAI_RESPONSES, requirement(),
+                List.of(definition(ProtocolType.OPENAI_RESPONSES, ProtocolType.OPENAI_RESPONSES)));
+        // Assert
+        assertThat(result.body()).isEqualTo(raw);
+        assertThat(result.usage().orElseThrow().usageKnown()).isFalse();
+    }
+
+    @Test
     void test_preservesAuthor_when_responsesRequestPassesThrough() {
         // Arrange
         ProtocolPayload payload = ProtocolPayload.of(ProtocolType.OPENAI_RESPONSES,
@@ -114,7 +129,7 @@ class DefaultProtocolConversionServiceAdapterTest {
     }
 
     @Test
-    void test_normalizesAssistantText_when_responsesRequestUsesSameProtocolRoute() throws Exception {
+    void test_preservesAssistantText_when_responsesRequestUsesSameProtocolRoute() throws Exception {
         // Arrange
         ObjectMapper mapper = new ObjectMapper();
         ProtocolPayload payload = ProtocolPayload.of(ProtocolType.OPENAI_RESPONSES, """
@@ -128,7 +143,7 @@ class DefaultProtocolConversionServiceAdapterTest {
 
         // Assert
         assertThat(mapper.readTree(result.body()).at("/input/0")).isEqualTo(mapper.readTree("""
-                {"role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"Earlier answer"}]}
+                {"role":"assistant","phase":"final_answer","content":[{"type":"input_text","text":"Earlier answer"}]}
                 """));
     }
 

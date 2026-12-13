@@ -82,7 +82,11 @@ final class ProtocolResponseUsageMapper {
     }
 
     ObjectNode responsesUsageFromClaude(JsonNode usage) {
-        return toResponsesUsage(RawTokenUsage.fromClaude(usage));
+        var tokens = ClaudeMessagesUsageExtractor.extractUsageNode(usage);
+        ObjectNode target = toResponsesUsage(new RawTokenUsage(tokens.totalTokens() - tokens.outputTokens(),
+                tokens.outputTokens(), tokens.cacheReadInputTokens(), tokens.cacheCreationInputTokens()));
+        addReasoningTokens(target, usage.at("/output_tokens_details/thinking_tokens").asLong());
+        return target;
     }
 
     ObjectNode claudeUsageFromChat(JsonNode usage) {
@@ -98,6 +102,13 @@ final class ProtocolResponseUsageMapper {
     }
 
     ObjectNode claudeUsageFromResponses(JsonNode usage) {
-        return toClaudeUsage(RawTokenUsage.fromResponses(usage));
+        var tokens = OpenAIResponsesUsageExtractor.extractUsage(usage);
+        return toClaudeUsage(new RawTokenUsage(tokens.totalTokens() - tokens.outputTokens(), tokens.outputTokens(),
+                tokens.cacheReadInputTokens(), tokens.cacheCreationInputTokens()));
+    }
+
+    static void addReasoningTokens(ObjectNode usage, long thinking) {
+        long bounded = Math.min(thinking, usage.path("output_tokens").asLong());
+        if (bounded > 0) usage.putObject("output_tokens_details").put("reasoning_tokens", bounded);
     }
 }

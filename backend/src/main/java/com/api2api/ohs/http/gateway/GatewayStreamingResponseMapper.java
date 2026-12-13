@@ -99,8 +99,10 @@ public class GatewayStreamingResponseMapper {
             return streamingPassthroughPort.transferAndExtract(provider.body(), output, provider.protocol());
         }
         var candidate = invocation.candidate();
-        var context = GatewayStreamingConversionContext.of(provider.protocol(), invocation.invocation().requestProtocol(),
-                candidate.requestedModel(), candidate.providerChannelId(), candidate.upstreamModel());
+        var trace = invocation.invocation().conversionTrace();
+        var context = new GatewayStreamingConversionContext(provider.protocol(), invocation.invocation().requestProtocol(),
+                candidate.requestedModel(), candidate.providerChannelId(), candidate.upstreamModel(),
+                trace == null || trace.requestConversion() == null ? java.util.Map.of() : trace.requestConversion().tools());
         return streamingConversionPort.transform(context, provider.body(), output);
     }
 

@@ -1,17 +1,15 @@
 package com.api2api.infr.protocol;
 
+import com.api2api.application.gateway.GatewayStreamingConversionContext;
+import com.api2api.domain.protocol.model.ToolIdentity;
 import com.api2api.domain.protocol.model.UnifiedTokenUsage;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
@@ -35,40 +33,16 @@ final class ClaudeMessagesToResponsesStreamingConverter {
     }
 
     UnifiedTokenUsage transform(
-            String clientModel,
+            GatewayStreamingConversionContext context,
             InputStream upstreamBody,
             OutputStream clientBody
     ) throws IOException {
-        State state = new State(clientModel);
-        try (BufferedReader reader = new BufferedReader(
-                new InputStreamReader(upstreamBody, StandardCharsets.UTF_8))) {
-            String eventName = null;
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (line.startsWith("event:")) {
-                    eventName = line.substring("event:".length()).trim();
-                    continue;
-                }
-                if (!line.startsWith("data:")) {
-                    continue;
-                }
-                String data = line.substring("data:".length()).trim();
-                if (data.isEmpty()) {
-                    continue;
-                }
-                JsonNode event;
-                try {
-                    event = objectMapper.readTree(data);
-                } catch (JsonProcessingException exception) {
-                    throw new IOException("Invalid Claude Messages SSE event", exception);
-                }
-                String type = eventName == null || eventName.isBlank()
-                        ? event.path("type").asText("") : eventName;
-                eventName = null;
-                handleEvent(type, event, state, clientBody);
-                if (state.messageStopped) {
-                    break;
-                }
+        State state = new State(context);
+        try (upstreamBody) {
+            JsonSseReader frames = new JsonSseReader(upstreamBody, objectMapper);
+            JsonNode event;
+            while (!state.messageStopped && (event = frames.next()) != null) {
+                handleEvent(event.path("type").asText(""), event, state, clientBody);
             }
         }
         finalizeStream(state, clientBody);
@@ -105,11 +79,7 @@ final class ClaudeMessagesToResponsesStreamingConverter {
         if (message.path("id").isTextual() && !message.path("id").asText().isBlank()) {
             state.responseId = toResponseId(message.path("id").asText());
         }
-        JsonNode usage = message.path("usage");
-        state.inputTokens = usage.path("input_tokens").asLong(0);
-        state.cacheCreationInputTokens = usage.path("cache_creation_input_tokens").asLong(0);
-        state.cacheReadInputTokens = usage.path("cache_read_input_tokens").asLong(0);
-        state.usageKnown = usage.isObject();
+        mergeUsage(message.path("usage"), state);
         ensureCreated(state, output);
     }
 
@@ -118,16 +88,22 @@ final class ClaudeMessagesToResponsesStreamingConverter {
         if (!stopReason.isBlank()) {
             state.stopReason = stopReason;
         }
-        JsonNode usage = event.path("usage");
-        if (usage.isObject()) {
-            state.usageKnown = true;
-            state.outputTokens = usage.path("output_tokens").asLong(state.outputTokens);
-            state.inputTokens = usage.path("input_tokens").asLong(state.inputTokens);
-            state.cacheCreationInputTokens = usage.path("cache_creation_input_tokens")
-                    .asLong(state.cacheCreationInputTokens);
-            state.cacheReadInputTokens = usage.path("cache_read_input_tokens")
-                    .asLong(state.cacheReadInputTokens);
-        }
+        mergeUsage(event.path("usage"), state);
+    }
+
+    private void mergeUsage(JsonNode usage, State state) {
+        if (!usage.isObject()) return;
+        state.usageKnown = true;
+        var totals = ClaudeMessagesUsageExtractor.extractUsageNode(usage);
+        state.inputTokens = Math.max(state.inputTokens, totals.inputTokens());
+        state.outputTokens = Math.max(state.outputTokens, totals.outputTokens());
+        state.cacheReadInputTokens = Math.max(state.cacheReadInputTokens, totals.cacheReadInputTokens());
+        state.cacheWriteTotal = Math.max(state.cacheWriteTotal, usage.path("cache_creation_input_tokens").asLong());
+        state.cache5m = Math.max(state.cache5m, usage.at("/cache_creation/ephemeral_5m_input_tokens").asLong());
+        state.cache1h = Math.max(state.cache1h, usage.at("/cache_creation/ephemeral_1h_input_tokens").asLong());
+        state.cacheCreationInputTokens = state.cacheWriteTotal > 0 ? state.cacheWriteTotal
+                : Math.max(state.cache5m + state.cache1h, Math.max(state.cacheCreationInputTokens, totals.cacheCreationInputTokens()));
+        state.thinkingTokens = Math.max(state.thinkingTokens, usage.at("/output_tokens_details/thinking_tokens").asLong());
     }
 
     private void openBlock(
@@ -141,12 +117,27 @@ final class ClaudeMessagesToResponsesStreamingConverter {
             return;
         }
         String type = contentBlock.path("type").asText("");
+        if ("server_tool_use".equals(type) && "web_search".equals(contentBlock.path("name").asText())) {
+            BlockState search = new BlockState(-1, type);
+            search.seed = contentBlock.path("input").toString();
+            state.blocks.put(claudeIndex, search);
+            state.searches.put(contentBlock.path("id").asText(), search);
+            return;
+        }
+        if ("web_search_tool_result".equals(type)) {
+            BlockState search = state.searches.remove(contentBlock.path("tool_use_id").asText());
+            if (search != null) emitSearch(search, contentBlock.path("content"), state, output);
+            BlockState result = new BlockState(-1, type);
+            result.ignored = true;
+            state.blocks.put(claudeIndex, result);
+            return;
+        }
         boolean supported = switch (type) {
             case "thinking", "redacted_thinking", "text", "tool_use", "mcp_tool_use" -> true;
             default -> false;
         };
         if (!supported) {
-            // 未知内容块（如 server_tool_use / web_search_tool_result）降级为忽略，禁止断流
+            // 忽略暂不支持的内容块，保持流式连接
             log.warn("Ignoring unsupported Claude streaming content block: {}", type);
             BlockState ignoredBlock = new BlockState(-1, type);
             ignoredBlock.ignored = true;
@@ -171,6 +162,20 @@ final class ClaudeMessagesToResponsesStreamingConverter {
             }
             default -> throw new IllegalStateException("Unreachable content block type: " + type);
         }
+    }
+
+    private void emitSearch(BlockState search, JsonNode results, State state, OutputStream output) throws IOException {
+        String arguments = search.value.isEmpty() ? search.seed : search.value.toString();
+        String query = arguments.isBlank() ? "" : objectMapper.readTree(arguments).path("query").asText("");
+        BlockState block = new BlockState(state.nextOutputIndex++, "web_search_call");
+        block.itemId = itemId("ws");
+        ObjectNode item = ResponsesWebSearch.call(block.itemId, query, results);
+        writeOutputItemEvent("response.output_item.added", block,
+                objectMapper.createObjectNode().put("type", block.type).put("id", block.itemId).put("status", "in_progress"), state, output);
+        writeEvent("response.web_search_call.in_progress", indexedEvent(block), state, output);
+        writeEvent("response.web_search_call.searching", indexedEvent(block), state, output);
+        if (results.isArray()) writeEvent("response.web_search_call.completed", indexedEvent(block), state, output);
+        closeItem(block, item, state, output);
     }
 
     private void openReasoning(BlockState block, State state, OutputStream output) throws IOException {
@@ -229,14 +234,20 @@ final class ClaudeMessagesToResponsesStreamingConverter {
             State state,
             OutputStream output
     ) throws IOException {
-        block.itemId = itemId("fc");
         block.callId = contentBlock.path("id").asText(itemId("call"));
         block.name = contentBlock.path("name").asText("");
+        ToolIdentity identity = state.tools.get(block.name);
+        if (identity != null && block.namespace.isBlank()) {
+            block.name = identity.name();
+            block.namespace = identity.namespace();
+            block.custom = identity.custom();
+        }
+        block.itemId = itemId(block.custom ? "ctc" : "fc");
         ObjectNode item = toolItem(block, "in_progress", "");
         writeOutputItemEvent("response.output_item.added", block, item, state, output);
         JsonNode initialInput = contentBlock.get("input");
         if (initialInput != null && initialInput.isObject() && !initialInput.isEmpty()) {
-            emitToolArguments(block, initialInput.toString(), state, output);
+            block.seed = initialInput.toString();
         }
     }
 
@@ -290,6 +301,7 @@ final class ClaudeMessagesToResponsesStreamingConverter {
             return;
         }
         block.value.append(delta);
+        if (block.custom || "server_tool_use".equals(block.type)) return;
         ObjectNode event = indexedEvent(block);
         event.put("delta", delta);
         event.put("call_id", block.callId);
@@ -307,6 +319,7 @@ final class ClaudeMessagesToResponsesStreamingConverter {
             case "redacted_thinking" -> closeRedactedThinking(block, state, output);
             case "text" -> closeText(block, state, output);
             case "tool_use" -> closeTool(block, state, output);
+            case "server_tool_use" -> { /* Wait for matching search result. */ }
             default -> throw new IOException("Unsupported Claude streaming content block: " + block.type);
         }
         block.closed = true;
@@ -385,7 +398,15 @@ final class ClaudeMessagesToResponsesStreamingConverter {
     }
 
     private void closeTool(BlockState block, State state, OutputStream output) throws IOException {
+        if (block.value.isEmpty() && !block.seed.isEmpty()) emitToolArguments(block, block.seed, state, output);
         String arguments = block.value.isEmpty() ? "{}" : block.value.toString();
+        if (block.custom) {
+            String input = ResponsesToolCallBridge.customArguments(objectMapper, arguments);
+            writeEvent("response.custom_tool_call_input.delta", indexedEvent(block).put("delta", input), state, output);
+            writeEvent("response.custom_tool_call_input.done", indexedEvent(block).put("input", input), state, output);
+            closeItem(block, toolItem(block, "completed", input), state, output);
+            return;
+        }
         ObjectNode argsDone = indexedEvent(block);
         argsDone.put("arguments", arguments);
         argsDone.put("call_id", block.callId);
@@ -454,9 +475,11 @@ final class ClaudeMessagesToResponsesStreamingConverter {
     }
 
     private ObjectNode responsesUsage(State state) {
-        return emitter.responsesUsage(
+        ObjectNode usage = emitter.responsesUsage(
                 state.inputTokens, state.outputTokens,
                 state.cacheCreationInputTokens, state.cacheReadInputTokens);
+        ProtocolResponseUsageMapper.addReasoningTokens(usage, state.thinkingTokens);
+        return usage;
     }
 
     private ObjectNode outputTextPart(String text) {
@@ -469,14 +492,14 @@ final class ClaudeMessagesToResponsesStreamingConverter {
 
     private ObjectNode toolItem(BlockState block, String status, String arguments) {
         ObjectNode item = objectMapper.createObjectNode();
-        item.put("type", "function_call");
+        item.put("type", block.custom ? "custom_tool_call" : "function_call");
         item.put("id", block.itemId);
         item.put("call_id", block.callId);
         item.put("name", block.name);
         if (!block.namespace.isBlank()) {
             item.put("namespace", block.namespace);
         }
-        item.put("arguments", arguments);
+        item.put(block.custom ? "input" : "arguments", arguments);
         item.put("status", status);
         return item;
     }
@@ -534,12 +557,20 @@ final class ClaudeMessagesToResponsesStreamingConverter {
         private long inputTokens;
         private long outputTokens;
         private long cacheCreationInputTokens;
+        private long cacheWriteTotal;
+        private long cache5m;
+        private long cache1h;
+        private long thinkingTokens;
         private long cacheReadInputTokens;
         private final Map<Integer, BlockState> blocks = new HashMap<>();
         private final Map<Integer, ObjectNode> completedOutput = new TreeMap<>();
 
-        private State(String model) {
-            this.model = model == null ? "" : model;
+        private final Map<String, ToolIdentity> tools;
+        private final Map<String, BlockState> searches = new HashMap<>();
+
+        private State(GatewayStreamingConversionContext context) {
+            this.model = context.clientModel().value();
+            this.tools = context.tools();
         }
     }
 
@@ -555,6 +586,8 @@ final class ClaudeMessagesToResponsesStreamingConverter {
         private final StringBuilder signature = new StringBuilder();
         private boolean closed;
         private boolean ignored;
+        private boolean custom;
+        private String seed = "";
 
         private BlockState(int outputIndex, String type) {
             this.outputIndex = outputIndex;

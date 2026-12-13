@@ -3,6 +3,7 @@ package com.api2api.infr.protocol;
 import com.api2api.domain.channel.model.ProtocolType;
 import com.api2api.domain.protocol.model.ProtocolConversionException;
 import com.api2api.domain.protocol.model.ProtocolConversionRequest;
+import com.api2api.domain.protocol.model.ProtocolConversionResult;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -28,7 +29,7 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
     private static final Logger log = LoggerFactory.getLogger(GenericProtocolMessageConverter.class);
 
     private static final int MIN_CHAT_COMPLETION_TOKENS = 128;
-    private static final int MIN_RESPONSES_OUTPUT_TOKENS = 16;
+    private static final int MIN_RESPONSES_OUTPUT_TOKENS = 128;
     private static final int DEFAULT_CLAUDE_MAX_TOKENS = 8192;
     private static final String EMPTY_TOOL_RESULT = "(empty)";
     private static final String ANTHROPIC_BILLING_HEADER_PREFIX = "x-anthropic-billing-header: ";
@@ -122,8 +123,26 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
     }
 
     @Override
+    protected ProtocolConversionResult attachRequestContext(JsonNode source, ProtocolConversionResult result) {
+        if (direction() == ProtocolConversionDirection.REQUEST && sourceProtocol() == ProtocolType.OPENAI_RESPONSES
+                && targetProtocol() == ProtocolType.CLAUDE_MESSAGES) {
+            return result.withTools(ResponsesToolInventory.index(source));
+        }
+        return result;
+    }
+
+    @Override
     protected JsonNode convertResponseJson(JsonNode source, ProtocolConversionRequest requirement) {
-        return responseConverter.apply(source);
+        JsonNode response = responseConverter.apply(source);
+        if (requirement.routeContext() != null && targetProtocol() == ProtocolType.OPENAI_RESPONSES
+                && sourceProtocol() == ProtocolType.CLAUDE_MESSAGES) {
+            for (JsonNode item : response.path("output")) {
+                if (!"function_call".equals(item.path("type").asText())) continue;
+                var identity = requirement.routeContext().tools().get(item.path("name").asText());
+                if (identity != null) ResponsesToolCallBridge.restore((ObjectNode) item, identity, json.objectMapper());
+            }
+        }
+        return response;
     }
 
     private ObjectNode claudeRequestToChat(JsonNode source) {
@@ -321,7 +340,7 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         JsonNode thinking = source.get("thinking");
         if (thinking == null) thinking = source.get("reasoning");
         if (thinking != null && thinking.hasNonNull("budget_tokens")) {
-            // 与 reasoningEffortFromBudget 同理：budget 推导的 effort 封顶 high，
+            // Chat 路径中 budget 推导的 effort 封顶 high，
             // xhigh 仅保留给显式 output_config.effort。
             int budget = thinking.get("budget_tokens").asInt(0);
             if (budget <= 1024) return "low";
@@ -777,6 +796,7 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         include.add("reasoning.encrypted_content");
         target.set("include", include);
         ObjectNode text = json.objectNode();
+        if (isReasoningModel(model)) text.put("verbosity", "medium");
         JsonNode outputConfig = source.get("output_config");
         JsonNode format = outputConfig != null && outputConfig.hasNonNull("format")
                 ? outputConfig.get("format") : source.get("output_format");
@@ -786,7 +806,7 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         if (!text.isEmpty()) {
             target.set("text", text);
         }
-        JsonNode optimizedMessages = ClaudeConversationContextOptimizer.optimize(
+        JsonNode optimizedMessages = ClaudeConversationContextOptimizer.applyRequestedContextManagement(
                 source.get("messages"), source.get("context_management"));
         ClaudeToolChanges changes = new ClaudeToolChanges((ObjectNode) source, optimizedMessages);
         source = changes.effectiveRequest();
@@ -955,6 +975,7 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
                 throw new ProtocolConversionException("CLAUDE_RESPONSES_MESSAGE_CONTENT_MUST_BE_TEXT_OR_ARRAY");
             }
             ArrayNode messageContent = json.arrayNode();
+            Set<String> replayedSearches = new HashSet<>();
             boolean containsCompactionState = containsClaudeCompactionState(content);
             String assistantPhase = "assistant".equals(role)
                     ? (containsClaudeToolUse(content) ? "commentary" : "final_answer")
@@ -975,9 +996,22 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
                         if (!"user".equals(role)) flushResponsesMessage(input, role, messageContent, assistantPhase);
                         input.add(claudeToolResultToResponses(block, toolCallers, functions, model));
                     }
-                    case "mcp_tool_use", "server_tool_use", "mcp_tool_result", "web_search_tool_result",
-                         "web_fetch_tool_result", "code_execution_tool_result", "bash_code_execution_tool_result",
-                         "text_editor_code_execution_tool_result", "tool_search_tool_result" -> {
+                    case "server_tool_use", "web_search_tool_result" -> {
+                        boolean call = "server_tool_use".equals(block.path("type").asText());
+                        String id = block.path(call ? "id" : "tool_use_id").asText("");
+                        if (call && id.startsWith("srvtoolu_ws_") && "web_search".equals(block.path("name").asText())
+                                && ResponsesWebSearch.results(content, id).isArray()) {
+                            flushResponsesMessage(input, role, messageContent, assistantPhase);
+                            input.add(ResponsesWebSearch.call(id.substring("srvtoolu_".length()),
+                                    block.at("/input/query").asText(""), ResponsesWebSearch.results(content, id)));
+                            replayedSearches.add(id);
+                        } else if (!replayedSearches.contains(id)) {
+                            addClaudeTextPart(messageContent, ClaudeHostedToolHistory.describe(block), textType, block, model);
+                        }
+                    }
+                    case "mcp_tool_use", "mcp_tool_result", "web_fetch_tool_result", "code_execution_tool_result",
+                         "bash_code_execution_tool_result", "text_editor_code_execution_tool_result",
+                         "tool_search_tool_result" -> {
                         String visible = ClaudeHostedToolHistory.describe(block);
                         addClaudeTextPart(messageContent, visible, textType, block, model);
                     }
@@ -1535,14 +1569,15 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
                 if (isReasoningModel(source.path("model").asText(""))) {
                     reasoning.put("effort", "none");
                 }
-            } else if (!reasoning.has("effort") && "adaptive".equals(type)) {
-                reasoning.put("effort", "high");
-            } else if (!reasoning.has("effort") && ("enabled".equals(type) || "between_tools".equals(type))) {
-                reasoning.put("effort", reasoningEffortFromBudget(thinking.path("budget_tokens").asInt(0)));
+            } else if (!reasoning.has("effort")) {
+                reasoning.put("effort", "medium");
             }
             if (!Set.of("enabled", "disabled", "adaptive", "between_tools").contains(type)) {
                 throw new ProtocolConversionException("CLAUDE_RESPONSES_THINKING_TYPE_NOT_SUPPORTED: " + type);
             }
+        }
+        if (!reasoning.has("effort") && isReasoningModel(source.path("model").asText())) {
+            reasoning.put("effort", "medium");
         }
         if (containsResponsesReasoningState(source.get("messages"))
                 && supportsPersistedReasoning(source.path("model").asText(""))) {
@@ -1576,20 +1611,6 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
             }
         }
         return false;
-    }
-
-    private String reasoningEffortFromBudget(int budgetTokens) {
-        // 阈值取自 ResponsesToClaudeRequestConverter.thinkingBudgetForEffort 的正向表
-        // （low=1024, medium=4096, high=10240），但封顶 high：budget 是 Claude 客户端
-        // 开启 thinking 的常规副产品（Claude Code 默认即 31999），xhigh 只有部分上游
-        // 接受，仅当用户显式传 output_config.effort=xhigh/max 时才发送。
-        if (budgetTokens > 0 && budgetTokens <= 1024) {
-            return "low";
-        }
-        if (budgetTokens <= 4096) {
-            return "medium";
-        }
-        return "high";
     }
 
     private ArrayNode claudeToolsToResponses(
@@ -3225,12 +3246,20 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
                         output.add(functionCall);
                         outputOrdinal++;
                     }
-                    case "mcp_tool_use", "server_tool_use", "code_execution_tool_result",
-                         "mcp_tool_result", "web_search_tool_result", "web_fetch_tool_result",
+                    case "server_tool_use" -> {
+                        if (!"web_search".equals(block.path("name").asText(""))) {
+                            throw new ProtocolConversionException("CLAUDE_RESPONSES_UNSUPPORTED_RESPONSE_BLOCK: " + type);
+                        }
+                        outputOrdinal = flushClaudeResponseMessage(output, msgParts, responseId, outputOrdinal);
+                        output.add(ResponsesWebSearch.call(responsesOutputItemId("ws_", responseId, outputOrdinal),
+                                block.at("/input/query").asText(""), ResponsesWebSearch.results(content, block.path("id").asText(""))));
+                        outputOrdinal++;
+                    }
+                    case "web_search_tool_result" -> { /* Sources are attached to the preceding call. */ }
+                    case "mcp_tool_use", "code_execution_tool_result", "mcp_tool_result", "web_fetch_tool_result",
                          "bash_code_execution_tool_result", "text_editor_code_execution_tool_result",
                          "tool_search_tool_result" ->
-                            throw new ProtocolConversionException(
-                                    "CLAUDE_RESPONSES_UNSUPPORTED_RESPONSE_BLOCK: " + type);
+                            throw new ProtocolConversionException("CLAUDE_RESPONSES_UNSUPPORTED_RESPONSE_BLOCK: " + type);
                     default -> throw new ProtocolConversionException(
                             "CLAUDE_RESPONSES_UNSUPPORTED_RESPONSE_BLOCK: " + type);
                 }
@@ -3836,6 +3865,10 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
                 }
                 continue;
             }
+            if ("web_search_call".equals(type)) {
+                ResponsesWebSearch.blocks(item).forEach(content::add);
+                continue;
+            }
             if (ClaudeClientToolSearchBridge.isClientSearchCall(item)) {
                 item = ClaudeClientToolSearchBridge.asFunctionCall(item);
                 type = "function_call";
@@ -3848,7 +3881,7 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
                 if (item.hasNonNull("namespace")) {
                     toolUse.put("toolset_name", item.path("namespace").asText());
                 }
-                toolUse.set("input", ResponsesToolCallBridge.toClaudeToolInput(json.objectMapper(), item));
+                toolUse.set("input", ResponsesToolCallBridge.responseToolInput(json.objectMapper(), item));
                 ObjectNode caller = ResponsesProgrammaticToolBridge.toClaudeCaller(
                         json.objectMapper(), item.get("caller"));
                 if (caller != null) {
@@ -3897,12 +3930,9 @@ final class GenericProtocolMessageConverter extends AbstractProtocolMessageConve
         String summaryText = ResponsesReasoningBridge.summaryText(item);
         ObjectNode thinking = json.objectNode();
         thinking.put("type", "thinking");
-        thinking.put("thinking", summaryText.isEmpty()
-                ? RESPONSES_OPAQUE_STATE_PLACEHOLDER
-                : summaryText.toString());
-        String signature = ResponsesReasoningBridge.encode(json.objectMapper(), item)
-                .orElseThrow(() -> new ProtocolConversionException("RESPONSES_CLAUDE_REASONING_STATE_MISSING"));
-        thinking.put("signature", signature);
+        thinking.put("thinking", summaryText);
+        ResponsesReasoningBridge.encode(json.objectMapper(), item)
+                .ifPresent(signature -> thinking.put("signature", signature));
         return thinking;
     }
 

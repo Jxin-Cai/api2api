@@ -49,11 +49,15 @@ public final class ProtocolConversionRequest {
     }
 
     public ProtocolConversionRequest forRoute(long providerChannelId, String upstreamModel) {
+        return forRoute(new ProtocolConversionRouteContext(providerChannelId, upstreamModel));
+    }
+
+    public ProtocolConversionRequest forRoute(ProtocolConversionRouteContext route) {
         return new ProtocolConversionRequest(
                 streaming,
                 toolCallingRequired,
                 reasoningRequired,
-                new ProtocolConversionRouteContext(providerChannelId, upstreamModel),
+                route,
                 anthropicBetaFeatures
         );
     }

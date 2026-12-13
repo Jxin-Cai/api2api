@@ -46,7 +46,7 @@ class JsonGatewayPayloadModelMappingAdapterTest {
         // Arrange
         var failure = new IllegalStateException("synthetic parser failure");
         var failingMapper = spy(new ObjectMapper());
-        doThrow(failure).when(failingMapper).readTree(anyString());
+        doThrow(failure).when(failingMapper).createParser(anyString());
         var failingAdapter = new JsonGatewayPayloadModelMappingAdapter(failingMapper);
 
         // Act / Assert
@@ -65,6 +65,29 @@ class JsonGatewayPayloadModelMappingAdapterTest {
         );
 
         assertThat(mapped).isEqualTo(body);
+    }
+
+    @Test
+    void test_preservesOtherTokens_when_rewritingResponsesAlias() {
+        // Arrange
+        String body = """
+                { "input": [{"model":"alias","text":"😄\\u0041"}], "model"  : "alias",
+                  "extra":1.234567890123456789000e+20, "model":"alias" }
+                """;
+        // Act
+        String mapped = adapter.rewriteModel(ProtocolType.OPENAI_RESPONSES, body, ModelName.of("gpt-5.5"));
+        // Assert
+        assertThat(mapped).isEqualTo(body.replace("\"alias\",\n", "\"gpt-5.5\",\n").replace("\"alias\" }", "\"gpt-5.5\" }"));
+    }
+
+    @Test
+    void test_insertsModel_when_responsesHasNoTopLevelModel() {
+        // Arrange
+        String body = "{\"input\": {\"model\":1.00}}";
+        // Act
+        String mapped = adapter.rewriteModel(ProtocolType.OPENAI_RESPONSES, body, ModelName.of("gpt-5.5"));
+        // Assert
+        assertThat(mapped).isEqualTo("{\"input\": {\"model\":1.00},\"model\":\"gpt-5.5\"}");
     }
 
     @Test

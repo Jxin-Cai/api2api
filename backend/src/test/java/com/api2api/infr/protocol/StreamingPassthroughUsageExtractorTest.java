@@ -100,6 +100,35 @@ class StreamingPassthroughUsageExtractorTest {
     }
 
     @Test
+    void test_preservesResponsesBytes_when_streamUsesCrLfAndExtensionFields() throws IOException {
+        // Arrange
+        String upstream = ": keepalive\r\nid: 13\r\nevent: extension\r\ndata: opaque\r\n\r\n"
+                + "event: response.output_text.delta\r\ndata: {\"delta\":\"中文\"}\r\n\r\n"
+                + "event: response.completed\r\ndata:   {\"response\":{\r\ndata: \"usage\":{\"input_tokens\":2,\"output_tokens\":3}}}";
+        ByteArrayOutputStream downstream = new ByteArrayOutputStream();
+
+        UnifiedTokenUsage usage = extractor.transferAndExtract(
+                new ByteArrayInputStream(upstream.getBytes(StandardCharsets.UTF_8)), downstream,
+                ProtocolType.OPENAI_RESPONSES);
+
+        assertThat(downstream.toByteArray()).containsExactly(upstream.getBytes(StandardCharsets.UTF_8));
+        assertThat(usage.outputTokens()).isEqualTo(3);
+    }
+
+    @Test
+    void test_preservesTrailer_when_terminalCountersAreInvalid() throws IOException {
+        // Arrange
+        String wire = "data: {\"type\":\"response.completed\",\"usage\":{\"output_tokens\":-1}}\n\n: trailer";
+        ByteArrayOutputStream downstream = new ByteArrayOutputStream();
+        // Act
+        var usage = extractor.transferAndExtract(new ByteArrayInputStream(wire.getBytes(StandardCharsets.UTF_8)),
+                downstream, ProtocolType.OPENAI_RESPONSES);
+        // Assert
+        assertThat(downstream.toString(StandardCharsets.UTF_8)).isEqualTo(wire);
+        assertThat(usage.usageKnown()).isFalse();
+    }
+
+    @Test
     void test_acceptsDoneMarker_when_chatCompletionStreamEnds() throws IOException {
         // Arrange
         String upstream = "data: {\"choices\":[]}\n\ndata: [DONE]\n\n";

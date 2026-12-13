@@ -3,9 +3,11 @@ package com.api2api.infr.protocol;
 import com.api2api.application.gateway.StreamingPassthroughPort;
 import com.api2api.domain.channel.model.ProtocolType;
 import com.api2api.domain.protocol.model.UnifiedTokenUsage;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.BufferedReader;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -29,6 +31,8 @@ public class StreamingPassthroughUsageExtractor implements StreamingPassthroughP
             "response.completed",
             "response.done",
             "response.failed",
+            "response.cancelled",
+            "response.canceled",
             "response.incomplete",
             "error"
     );
@@ -76,13 +80,44 @@ public class StreamingPassthroughUsageExtractor implements StreamingPassthroughP
     }
 
     private UnifiedTokenUsage extractOpenAIResponses(InputStream input, OutputStream output) throws IOException {
-        return extractByEvent(
-                input,
-                output,
-                Set.of("response.completed", "response.done", "response.incomplete"),
-                RESPONSES_TERMINAL_EVENTS,
-                this::tryExtractOpenAIResponsesUsage
-        );
+        // Responses is a native passthrough. Forward the original bytes while observing frames.
+        // Rebuilding lines would change CRLF, data spacing, and extension fields.
+        InputStream relay = new FilterInputStream(input) {
+            @Override public int read(byte[] bytes, int offset, int length) throws IOException {
+                int count = super.read(bytes, offset, length);
+                if (count > 0) {
+                    output.write(bytes, offset, count);
+                    output.flush();
+                }
+                return count;
+            }
+        };
+        JsonSseReader frames = new JsonSseReader(relay, objectMapper);
+        UnifiedTokenUsage usage = UnifiedTokenUsage.unknown();
+        boolean terminal = false;
+        JsonNode event;
+        while (true) {
+            try {
+                event = frames.next(RESPONSES_TERMINAL_EVENTS);
+            } catch (JsonProcessingException malformedFrame) {
+                continue; // An opaque extension frame must not interrupt forwarding.
+            }
+            if (event == null) break;
+            String type = event.path("type").asText("");
+            if (!RESPONSES_TERMINAL_EVENTS.contains(type)) {
+                continue;
+            }
+            terminal = true;
+            JsonNode tokens = event.path("response").path("usage");
+            if (!tokens.isObject()) tokens = event.path("usage");
+            if (tokens.isObject()) {
+                UnifiedTokenUsage observed = OpenAIResponsesUsageExtractor.extractUsage(tokens);
+                if (observed.usageKnown()) usage = observed;
+            }
+        }
+        output.flush();
+        warnWhenStreamEndedWithoutTerminalEvent(terminal);
+        return usage;
     }
 
     /**
@@ -207,23 +242,6 @@ public class StreamingPassthroughUsageExtractor implements StreamingPassthroughP
                     usageNode.get("cached_tokens")
             );
             return UnifiedTokenUsage.known(inputTokens, outputTokens, cacheCreation, cacheRead);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalArgumentException expected) {
-            return fallback;
-        } catch (Exception unexpected) {
-            log.warn("Unexpected error extracting usage from streaming data", unexpected);
-            return fallback;
-        }
-    }
-
-    private UnifiedTokenUsage tryExtractOpenAIResponsesUsage(String data, UnifiedTokenUsage fallback) {
-        try {
-            JsonNode node = objectMapper.readTree(data);
-            JsonNode response = node.path("response");
-            JsonNode usageNode = response.isMissingNode() ? node.path("usage") : response.path("usage");
-            if (usageNode.isMissingNode() || usageNode.isNull()) {
-                return fallback;
-            }
-            return OpenAIResponsesUsageExtractor.extractUsage(usageNode);
         } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalArgumentException expected) {
             return fallback;
         } catch (Exception unexpected) {

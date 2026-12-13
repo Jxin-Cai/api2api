@@ -3,6 +3,8 @@ package com.api2api.application.gateway;
 import com.api2api.domain.channel.model.ModelName;
 import com.api2api.domain.channel.model.ProtocolType;
 import com.api2api.domain.channel.model.ProviderChannelId;
+import com.api2api.domain.protocol.model.ToolIdentity;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -13,10 +15,12 @@ public record GatewayStreamingConversionContext(
         ProtocolType clientProtocol,
         ModelName clientModel,
         ProviderChannelId providerChannelId,
-        ModelName upstreamModel
+        ModelName upstreamModel,
+        Map<String, ToolIdentity> tools
 ) {
 
     public GatewayStreamingConversionContext {
+        tools = Map.copyOf(tools);
         Objects.requireNonNull(upstreamProtocol, "Upstream protocol must not be null");
         Objects.requireNonNull(clientProtocol, "Client protocol must not be null");
         Objects.requireNonNull(clientModel, "Client model must not be null");
@@ -32,6 +36,6 @@ public record GatewayStreamingConversionContext(
             ModelName upstreamModel
     ) {
         return new GatewayStreamingConversionContext(
-                upstreamProtocol, clientProtocol, clientModel, providerChannelId, upstreamModel);
+                upstreamProtocol, clientProtocol, clientModel, providerChannelId, upstreamModel, Map.of());
     }
 }

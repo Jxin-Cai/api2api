@@ -21,7 +21,8 @@ import java.util.Set;
  */
 final class ClaudeThinkingStateBridge {
 
-    static final String STATE_PREFIX = "api2api-claude-thinking:v1:";
+    static final String STATE_PREFIX = "anthropic-thinking-v1:";
+    private static final String LEGACY_PREFIX = "api2api-claude-thinking:v1:";
 
     private static final String THINKING_TYPE = "thinking";
     private static final String REDACTED_THINKING_TYPE = "redacted_thinking";
@@ -31,7 +32,7 @@ final class ClaudeThinkingStateBridge {
     }
 
     static boolean isBridgedState(String encryptedContent) {
-        return encryptedContent != null && encryptedContent.startsWith(STATE_PREFIX);
+        return encryptedContent != null && (encryptedContent.startsWith(STATE_PREFIX) || encryptedContent.startsWith(LEGACY_PREFIX));
     }
 
     /**
@@ -64,7 +65,7 @@ final class ClaudeThinkingStateBridge {
             state.put("data", data);
         }
         try {
-            return Optional.of(STATE_PREFIX + Base64.getUrlEncoder().withoutPadding()
+            return Optional.of(STATE_PREFIX + Base64.getEncoder().withoutPadding()
                     .encodeToString(objectMapper.writeValueAsBytes(state)));
         } catch (JsonProcessingException exception) {
             throw new ProtocolConversionException("CLAUDE_THINKING_STATE_ENCODING_FAILED", exception);
@@ -80,7 +81,9 @@ final class ClaudeThinkingStateBridge {
             return Optional.empty();
         }
         try {
-            byte[] bytes = Base64.getUrlDecoder().decode(encryptedContent.substring(STATE_PREFIX.length()));
+            byte[] bytes = encryptedContent.startsWith(LEGACY_PREFIX)
+                    ? Base64.getUrlDecoder().decode(encryptedContent.substring(LEGACY_PREFIX.length()))
+                    : Base64.getDecoder().decode(encryptedContent.substring(STATE_PREFIX.length()));
             JsonNode state = objectMapper.readTree(bytes);
             String type = state.path("type").asText("");
             if (!BRIDGEABLE_TYPES.contains(type)) {

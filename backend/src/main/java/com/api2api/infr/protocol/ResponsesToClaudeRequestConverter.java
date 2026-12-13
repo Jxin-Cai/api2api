@@ -31,7 +31,6 @@ import java.util.regex.Pattern;
 final class ResponsesToClaudeRequestConverter {
 
     private static final int DEFAULT_MAX_TOKENS = 8192;
-    private static final int MIN_THINKING_BUDGET_TOKENS = 1024;
     private static final String EMPTY_TOOL_RESULT = "(empty)";
     private static final String CLAUDE_WEB_SEARCH_TOOL_TYPE = "web_search_20250305";
     private static final String CLAUDE_CODE_EXECUTION_TOOL_TYPE = "code_execution_20250522";
@@ -65,10 +64,19 @@ final class ResponsesToClaudeRequestConverter {
             throw new ProtocolConversionException("RESPONSES_CLAUDE_REQUEST_MUST_BE_OBJECT");
         }
         validateStatefulFields(source);
+        source = ResponsesToolInventory.flatten(source);
         ObjectNode target = json.objectNode();
         copyIfPresent(source, target, "model");
         copyIfPresent(source, target, "stream");
-        String model = source.path("model").asText();
+        String model = modelFamily(source);
+        boolean sonnet55 = "claude-sonnet-5-5".equals(model);
+        if (sonnet55 || Set.of("claude-haiku-5-5", "claude-fable-5-2", "claude-mythos-5-2").contains(model)) {
+            double p = source.path("top_p").asDouble(0.99);
+            if (source.path("temperature").asDouble(1) != 1 || p < 0.99 || p > (sonnet55 ? 1 : 0.99)
+                    || (!sonnet55 && source.hasNonNull("temperature") && source.hasNonNull("top_p"))) {
+                throw new ProtocolConversionException("RESPONSES_CLAUDE_SAMPLING_NOT_SUPPORTED");
+            }
+        }
         if (!usesAdaptiveThinking(model) || isLegacyAdaptiveModel(model)) {
             copyIfPresent(source, target, "temperature");
             copyIfPresent(source, target, "top_p");
@@ -353,7 +361,7 @@ final class ResponsesToClaudeRequestConverter {
         for (JsonNode part : content) {
             String type = part.path("type").asText("");
             switch (type) {
-                case "output_text", "text" -> addTextBlock(blocks, part.path("text").asText(""));
+                case "input_text", "output_text", "text" -> addTextBlock(blocks, part.path("text").asText(""));
                 case "refusal" -> addTextBlock(blocks, part.path("refusal").asText(""));
                 default -> throw new ProtocolConversionException(
                         "RESPONSES_CLAUDE_UNSUPPORTED_CONTENT_PART: " + type);
@@ -524,7 +532,7 @@ final class ResponsesToClaudeRequestConverter {
             String type = tool.path("type").asText("function");
             if ("function".equals(type) || "custom".equals(type)) {
                 mappedTools.add(functionToolToClaude(tool, "custom".equals(type)));
-            } else if (type.startsWith("web_search")) {
+            } else if (type.startsWith("web_search") || "google_search".equals(type)) {
                 mappedTools.add(webSearchToolToClaude(tool));
             } else if ("code_interpreter".equals(type)) {
                 mappedTools.add(codeInterpreterToolToClaude(tool, target));
@@ -555,9 +563,9 @@ final class ResponsesToClaudeRequestConverter {
         if (tool.hasNonNull("description")) {
             mapped.put("description", tool.path("description").asText(""));
         }
-        mapped.set("input_schema", custom
+        mapped.set("input_schema", custom && !tool.path("parameters").isObject()
                 ? customToolInputSchema()
-                : normalizeInputSchema(tool.get("parameters")));
+                : ClaudeToolSchema.normalize(tool.get("parameters")));
         if (tool.hasNonNull("strict")) {
             mapped.put("strict", tool.path("strict").asBoolean());
         }
@@ -587,19 +595,6 @@ final class ResponsesToClaudeRequestConverter {
         ArrayNode required = json.arrayNode();
         required.add("input");
         schema.set("required", required);
-        return schema;
-    }
-
-    private ObjectNode normalizeInputSchema(JsonNode parameters) {
-        ObjectNode schema = parameters == null || !parameters.isObject()
-                ? json.objectNode()
-                : (ObjectNode) parameters.deepCopy();
-        if (!schema.has("type")) {
-            schema.put("type", "object");
-        }
-        if (!schema.has("properties")) {
-            schema.set("properties", json.objectNode());
-        }
         return schema;
     }
 
@@ -728,24 +723,32 @@ final class ResponsesToClaudeRequestConverter {
     // ---- reasoning / output format / metadata ----
 
     private void applyReasoning(JsonNode reasoning, ObjectNode target, int maxTokens) {
-        if (reasoning == null || !reasoning.isObject()) {
-            return;
+        String model = modelFamily(target);
+        boolean sonnet = model.equals("claude-sonnet-5-5");
+        boolean haiku = model.equals("claude-haiku-5-5");
+        boolean research = Set.of("claude-fable-5-2", "claude-mythos-5-2").contains(model);
+        boolean fixedAdaptive = sonnet || haiku || research || model.equals("claude-opus-5-5");
+        if (fixedAdaptive && !haiku && Set.of("any", "tool").contains(target.at("/tool_choice/type").asText())) {
+            throw new ProtocolConversionException("RESPONSES_CLAUDE_FORCED_TOOL_CHOICE_NOT_SUPPORTED");
         }
-        String effort = reasoning.path("effort").asText("");
+        String effort = reasoning == null ? "" : reasoning.path("effort").asText("");
         if (effort.isBlank()) {
-            return;
+            if (!fixedAdaptive) return;
+            effort = sonnet || research ? "high" : "medium";
         }
         if ("none".equals(effort) || "minimal".equals(effort)) {
-            ObjectNode thinking = json.objectNode();
-            thinking.put("type", "disabled");
-            target.set("thinking", thinking);
+            if (fixedAdaptive && (!(sonnet || haiku) || !"none".equals(effort))) {
+                throw new ProtocolConversionException("RESPONSES_CLAUDE_REASONING_EFFORT_NOT_SUPPORTED: " + effort);
+            }
+            target.putObject("thinking").put("type", sonnet ? "between_tools" : "disabled");
+            if (fixedAdaptive) target.putObject("output_config").put("effort", "low");
             return;
         }
         String claudeEffort = switch (effort) {
             case "low" -> "low";
             case "medium" -> "medium";
             case "high" -> "high";
-            case "xhigh" -> supportsXhighEffort(target.path("model").asText()) ? "xhigh" : "max";
+            case "xhigh" -> supportsXhighEffort(model) ? "xhigh" : "max";
             case "max" -> "max";
             default -> throw new ProtocolConversionException(
                     "RESPONSES_CLAUDE_REASONING_EFFORT_NOT_SUPPORTED: " + effort);
@@ -755,17 +758,22 @@ final class ResponsesToClaudeRequestConverter {
                 : json.objectNode();
         outputConfig.put("effort", claudeEffort);
         target.set("output_config", outputConfig);
-        if (usesAdaptiveThinking(target.path("model").asText())) {
+        if (usesAdaptiveThinking(model) && !isLegacyAdaptiveModel(model)) {
             target.putObject("thinking").put("type", "adaptive");
             return;
         }
-        int budget = Math.min(thinkingBudgetForEffort(claudeEffort), maxTokens - 1);
-        if (budget >= MIN_THINKING_BUDGET_TOKENS) {
-            ObjectNode thinking = json.objectNode();
-            thinking.put("type", "enabled");
-            thinking.put("budget_tokens", budget);
-            target.set("thinking", thinking);
-        }
+        if ("low".equals(claudeEffort)) return;
+        int budget = thinkingBudgetForEffort(claudeEffort);
+        if (maxTokens <= budget) target.put("max_tokens", budget + 1000);
+        target.putObject("thinking").put("type", "enabled").put("budget_tokens", budget);
+    }
+
+    // Normalize only for capability lookup. The provider still receives its full model ID.
+    private String modelFamily(JsonNode request) {
+        String id = request.path("model").asText().strip().toLowerCase(java.util.Locale.ROOT);
+        return id.substring(id.lastIndexOf('/') + 1)
+                .replaceFirst("^(?:(?:us|eu|apac|jp|au|us-gov|global)\\.)?(?:anthropic\\.)?", "")
+                .replaceFirst("-thinking$", "").replace('.', '-');
     }
 
     private boolean usesAdaptiveThinking(String model) {
@@ -782,7 +790,6 @@ final class ResponsesToClaudeRequestConverter {
 
     private int thinkingBudgetForEffort(String claudeEffort) {
         return switch (claudeEffort) {
-            case "low" -> 1024;
             case "medium" -> 4096;
             case "high" -> 10240;
             default -> 32768;

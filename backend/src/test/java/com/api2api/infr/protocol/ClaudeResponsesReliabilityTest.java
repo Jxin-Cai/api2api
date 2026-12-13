@@ -65,14 +65,70 @@ class ClaudeResponsesReliabilityTest {
         assertThat(deltaText(events, "text")).isEqualTo("Cannot comply");
     }
 
+    @ParameterizedTest
+    @CsvSource({"1,0", "0,1"})
+    void test_avoidsDuplicateText_when_completionReindexesStreamedPart(int outputIndex, int contentIndex) throws Exception {
+        // Arrange
+        String prefix = sse(event("response.output_text.delta").put("output_index", outputIndex)
+                .put("content_index", contentIndex).put("delta", "Hello"))
+                + sse(event("response.output_text.done").put("text", "Hello world"));
+        // Act
+        List<JsonNode> events = stream(response(message("Hello world")), prefix);
+        // Assert
+        assertThat(deltaText(events, "text")).isEqualTo("Hello");
+    }
+
     @Test
-    void test_rejectsConflictingCompletion_when_textCannotBeReconciled() {
+    void test_recoversEveryPart_when_noTextStreamed() throws Exception {
+        // Arrange
+        ObjectNode first = message("first");
+        first.withArray("content").addObject().put("type", "output_text").put("text", " second");
+        ObjectNode response = response(first);
+        response.withArray("output").add(message(" third"));
+        // Act
+        List<JsonNode> events = stream(response, "");
+        // Assert
+        assertThat(deltaText(events, "text")).isEqualTo("first second third");
+    }
+
+    @Test
+    void test_emitsAtomicRedactedBlock_when_envelopeArrivesAtCompletion() throws Exception {
+        // Arrange
+        ObjectNode block = mapper.createObjectNode().put("type", "redacted_thinking").put("data", "opaque");
+        ObjectNode item = mapper.createObjectNode().put("type", "reasoning").put("id", "rs_1");
+        String prefix = sse(event("response.output_item.added").set("item", item));
+        item.put("encrypted_content", ClaudeThinkingStateBridge.encode(mapper, block).orElseThrow());
+        // Act
+        List<JsonNode> events = stream(response(item), prefix);
+        // Assert
+        assertThat(events).filteredOn(e -> "content_block_start".equals(e.path("type").asText()))
+                .extracting(e -> e.path("content_block")).containsExactly(block);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"summary,summary_text", "content,reasoning_text"})
+    void test_recoversUnsignedThinking_when_reasoningHasOnlyText(String field, String part) throws Exception {
+        // Arrange
+        ObjectNode item = mapper.createObjectNode().put("type", "reasoning");
+        item.putArray(field).addObject().put("type", part).put("text", "plan");
+        // Act
+        List<JsonNode> events = stream(response(item), "");
+        JsonNode message = convertResponse(response(item));
+        // Assert
+        assertThat(deltaText(events, "thinking")).isEqualTo("plan");
+        assertThat(message.at("/content/0/thinking").asText()).isEqualTo("plan");
+        assertThat(message.at("/content/0/signature").isMissingNode()).isTrue();
+    }
+
+    @Test
+    void test_keepsDeliveredText_when_textCannotBeReconciled() throws Exception {
         // Arrange
         String prefix = sse(event("response.output_text.delta").put("delta", "First"));
 
         // Act / Assert
-        assertThatThrownBy(() -> stream(response(message("Different")), prefix))
-                .isInstanceOf(java.io.IOException.class).hasMessageContaining("differs from emitted deltas");
+        List<JsonNode> events = stream(response(message("Different")), prefix);
+        assertThat(deltaText(events, "text")).isEqualTo("First");
+        assertThat(events.get(events.size() - 1).path("type").asText()).isEqualTo("message_stop");
     }
 
     @Test

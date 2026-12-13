@@ -100,7 +100,7 @@ public class UnifiedStreamingConversionAdapter implements GatewayStreamingConver
         }
         if (upstreamProtocol == ProtocolType.CLAUDE_MESSAGES && clientProtocol == ProtocolType.OPENAI_RESPONSES) {
             return claudeToResponsesConverter.transform(
-                    context.clientModel().value(), upstreamBody, clientBody);
+                    context, upstreamBody, clientBody);
         }
         return UnifiedTokenUsage.unknown();
     }
@@ -125,20 +125,11 @@ public class UnifiedStreamingConversionAdapter implements GatewayStreamingConver
     ) throws IOException {
         ResponsesStreamState state = new ResponsesStreamState(clientModel);
         writeClaudeMessageStart(clientBody, state);
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(upstreamBody, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (!line.startsWith("data:")) {
-                    continue;
-                }
-                String data = line.substring("data:".length()).trim();
-                if (data.isEmpty() || "[DONE]".equals(data)) {
-                    continue;
-                }
-                handleResponsesSseEvent(objectMapper.readTree(data), state, clientBody);
-                if (state.terminalEventSeen) {
-                    break;
-                }
+        try (upstreamBody) {
+            JsonSseReader frames = new JsonSseReader(upstreamBody, objectMapper);
+            JsonNode event;
+            while (!state.terminalEventSeen && (event = frames.next()) != null) {
+                handleResponsesSseEvent(event, state, clientBody);
             }
         }
         if (!state.terminalEventSeen) {
@@ -193,8 +184,6 @@ public class UnifiedStreamingConversionAdapter implements GatewayStreamingConver
                             clientBody
                     );
                     state.toolCallSeen = true;
-                } else if ("reasoning".equals(itemType)) {
-                    ensureClaudeBlockStarted(outputIndex, "thinking", null, null, state, clientBody);
                 } else if (isResponsesCompactionType(itemType)) {
                     state.addedCompactionItems.put(outputIndex, item.deepCopy());
                 }
@@ -203,8 +192,11 @@ public class UnifiedStreamingConversionAdapter implements GatewayStreamingConver
                     handleResponsesToolInputDelta(event, outputIndex, state, clientBody);
             case "response.function_call_arguments.done", "response.custom_tool_call_input.done" ->
                     handleResponsesToolInputDone(event, outputIndex, state, clientBody);
-            case "response.output_text.done" -> writeResponsesTextFallback(
-                    textIndex, event.path("text").asText(""), false, state, clientBody);
+            case "response.output_text.done" -> {
+                if (state.textBuffers.isEmpty() || state.textBuffers.containsKey(textIndex)) {
+                    writeResponsesTextFallback(textIndex, event.path("text").asText(""), false, state, clientBody);
+                }
+            }
             case "response.refusal.done" -> writeResponsesTextFallback(
                     textIndex,
                     event.path("refusal").asText(event.path("text").asText("")),
@@ -429,7 +421,7 @@ public class UnifiedStreamingConversionAdapter implements GatewayStreamingConver
         }
         StringBuilder emitted = state.textBuffers.computeIfAbsent(outputIndex, ignored -> new StringBuilder());
         if (!text.startsWith(emitted.toString())) {
-            throw new IOException("OpenAI Responses completed text differs from emitted deltas");
+            return; // Already delivered deltas cannot be replaced by a divergent snapshot.
         }
         String remaining = text.substring(emitted.length());
         if (remaining.isEmpty()) {
@@ -514,7 +506,7 @@ public class UnifiedStreamingConversionAdapter implements GatewayStreamingConver
             OutputStream clientBody
     ) throws IOException {
         String itemType = item.path("type").asText("");
-        if (isResponsesCompactionType(itemType) && state.completedOutputIndexes.contains(outputIndex)) {
+        if (state.completedOutputIndexes.contains(outputIndex)) {
             return;
         }
         if (isResponsesCompactionType(itemType)) {
@@ -550,12 +542,25 @@ public class UnifiedStreamingConversionAdapter implements GatewayStreamingConver
                         clientBody
                 );
                 state.toolCallSeen = true;
+            } else if ("web_search_call".equals(itemType)) {
+                for (ObjectNode block : ResponsesWebSearch.blocks(item)) {
+                    int index = state.nextAuxiliaryClaudeIndex();
+                    writeClaudeAuxiliaryBlockStart(index, block, clientBody);
+                    writeClaudeAuxiliaryBlockStop(index, clientBody);
+                }
             } else if ("message".equals(itemType)) {
                 handleResponsesCompletionFallbackItem(item, outputIndex, state, clientBody);
             } else if ("reasoning".equals(itemType)) {
                 JsonNode bridgedBlock = ClaudeThinkingStateBridge.decode(
                         objectMapper, item.path("encrypted_content").asText("")).orElse(null);
-                if (bridgedBlock != null && "thinking".equals(bridgedBlock.path("type").asText(""))) {
+                if (bridgedBlock instanceof ObjectNode redacted && "redacted_thinking".equals(redacted.path("type").asText())) {
+                    // The encrypted item is only available at completion. A redacted block is
+                    // atomic in Messages, so wait for its data before emitting its start.
+                    stopClaudeBlock(outputIndex, state, clientBody);
+                    int index = state.nextAuxiliaryClaudeIndex();
+                    writeClaudeAuxiliaryBlockStart(index, redacted, clientBody);
+                    writeClaudeAuxiliaryBlockStop(index, clientBody);
+                } else if (bridgedBlock != null && "thinking".equals(bridgedBlock.path("type").asText(""))) {
                     // Round trip: restore the native Claude signature tunneled
                     // through reasoning.encrypted_content.
                     ensureClaudeBlockStarted(outputIndex, "thinking", null, null, state, clientBody);
@@ -571,13 +576,11 @@ public class UnifiedStreamingConversionAdapter implements GatewayStreamingConver
                         writeResponsesSummaryText(outputIndex, summaryIndex,
                                 summary.get(summaryIndex).path("text").asText(""), false, state, clientBody);
                     }
-                    writeResponsesThinkingFallback(
-                            outputIndex, RESPONSES_OPAQUE_STATE_PLACEHOLDER, state, clientBody);
-                    String signature = ResponsesReasoningBridge.encode(objectMapper, item)
-                            .orElseThrow(() -> new IOException(
-                                    "OpenAI Responses reasoning item is missing encrypted state"));
-                    writeClaudeContentDelta(
-                            outputIndex, "signature_delta", "signature", signature, state, clientBody);
+                    writeResponsesThinkingFallback(outputIndex, ResponsesReasoningBridge.summaryText(item), state, clientBody);
+                    var signature = ResponsesReasoningBridge.encode(objectMapper, item);
+                    if (signature.isPresent()) {
+                        writeClaudeContentDelta(outputIndex, "signature_delta", "signature", signature.get(), state, clientBody);
+                    }
                 }
             } else if (isResponsesCompactionType(itemType)) {
                 ObjectNode normalizedItem = (ObjectNode) item.deepCopy();
@@ -861,6 +864,9 @@ public class UnifiedStreamingConversionAdapter implements GatewayStreamingConver
             state.usage = OpenAIResponsesUsageExtractor.extractUsage(usage);
         }
         JsonNode output = response.path("output");
+        // Some providers omit reasoning items in the terminal array and renumber messages.
+        // Restrict recovery to already matched parts, unless no text streamed at all.
+        state.terminalTextKeys = Set.copyOf(state.textBuffers.keySet());
         if (output.isArray()) {
             for (int outputIndex = 0; outputIndex < output.size(); outputIndex++) {
                 JsonNode item = output.get(outputIndex);
@@ -894,6 +900,10 @@ public class UnifiedStreamingConversionAdapter implements GatewayStreamingConver
         if (content.isArray()) {
             for (int contentIndex = 0; contentIndex < content.size(); contentIndex++) {
                 int blockIndex = state.contentIndexFor(outputIndex, contentIndex);
+                if (!state.terminalTextKeys.isEmpty() && !state.terminalTextKeys.contains(blockIndex)
+                        && "output_text".equals(content.get(contentIndex).path("type").asText())) {
+                    continue;
+                }
                 handleResponsesContentPartDone(content.get(contentIndex), blockIndex, state, clientBody);
                 stopClaudeBlock(blockIndex, state, clientBody);
             }
@@ -952,6 +962,7 @@ public class UnifiedStreamingConversionAdapter implements GatewayStreamingConver
         private final Map<Integer, StringBuilder> toolInputBuffers = new HashMap<>();
         private final Map<Integer, Integer> emittedToolInputLengths = new HashMap<>();
         private final Map<Integer, StringBuilder> textBuffers = new HashMap<>();
+        private Set<Integer> terminalTextKeys = Set.of();
         private final Map<Integer, Map<Integer, JsonNode>> pendingAnnotations = new HashMap<>();
         private final Map<Integer, Set<JsonNode>> emittedAnnotations = new HashMap<>();
         private final Map<Integer, JsonNode> addedCompactionItems = new HashMap<>();

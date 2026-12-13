@@ -164,7 +164,7 @@ class ProtocolConversionProgramRegistryTest {
     private static ProtocolMessageConverter stubConverter(
             ProtocolType source, ProtocolType target, ProtocolConversionDirection direction) {
         if (source == ProtocolType.OPENAI_RESPONSES && target == source) {
-            return new OpenAIResponsesRequestConverter(new ProtocolJsonSupport(new com.fasterxml.jackson.databind.ObjectMapper()));
+            return new OpenAIResponsesRequestConverter();
         }
         return new ProtocolMessageConverter() {
             @Override public ProtocolType sourceProtocol() { return source; }

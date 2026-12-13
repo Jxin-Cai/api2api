@@ -1,6 +1,7 @@
 package com.api2api.domain.protocol.model;
 
 import com.api2api.domain.channel.model.ProtocolType;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -27,13 +28,16 @@ public final class ConversionResult {
         return new ConversionResult(result);
     }
 
-
     public ProtocolType sourceProtocol() {
         return result.sourceProtocol();
     }
 
     public ProtocolType targetProtocol() {
         return result.targetProtocol();
+    }
+
+    public Map<String, ToolIdentity> tools() {
+        return result.tools();
     }
 
     public String body() {

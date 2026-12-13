@@ -20,7 +20,7 @@ class OpenAIResponsesRequestConverterTest {
 
     @ParameterizedTest
     @CsvSource({"false,false", "false,true", "true,false", "true,true"})
-    void test_normalizesAssistantText_when_clientReplaysInputText(boolean explicitMessageType, boolean streaming) throws Exception {
+    void test_preservesAssistantText_when_clientReplaysInputText(boolean explicitMessageType, boolean streaming) throws Exception {
         // Arrange
         String body = """
                 {"model":"gpt-6-astra","input":[
@@ -36,10 +36,9 @@ class OpenAIResponsesRequestConverterTest {
             ((ObjectNode) request.at("/input/0")).put("type", "message");
         }
         ObjectNode expected = request.deepCopy();
-        ((ObjectNode) expected.at("/input/0/content/0")).put("type", "output_text").remove("prompt_cache_breakpoint");
 
         // Act
-        ProtocolConversionResult result = new OpenAIResponsesRequestConverter(new ProtocolJsonSupport(objectMapper)).convert(
+        ProtocolConversionResult result = new OpenAIResponsesRequestConverter().convert(
                 ProtocolPayload.of(ProtocolType.OPENAI_RESPONSES, request.toString(), streaming),
                 ProtocolConversionRequest.of(streaming, true, true));
 
@@ -101,7 +100,7 @@ class OpenAIResponsesRequestConverterTest {
         ProtocolConversionResult source = passthrough(request.toString(), streaming);
 
         // Act
-        ProtocolConversionResult result = new OpenAIResponsesRequestConverter(new ProtocolJsonSupport(objectMapper)).convert(
+        ProtocolConversionResult result = new OpenAIResponsesRequestConverter().convert(
                 ProtocolPayload.of(ProtocolType.OPENAI_RESPONSES, source.body(), streaming),
                 com.api2api.domain.protocol.model.ProtocolConversionRequest.of(streaming, true, true));
 
@@ -182,7 +181,7 @@ class OpenAIResponsesRequestConverterTest {
     }
 
     private ProtocolConversionResult convert(ProtocolConversionResult source) {
-        return new OpenAIResponsesRequestConverter(new ProtocolJsonSupport(objectMapper)).convert(
+        return new OpenAIResponsesRequestConverter().convert(
                 ProtocolPayload.of(ProtocolType.OPENAI_RESPONSES, source.body(), false),
                 com.api2api.domain.protocol.model.ProtocolConversionRequest.of(false, true, true));
     }

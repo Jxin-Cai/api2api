@@ -18,7 +18,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Normalizes assistant text in Responses history while preserving native and extension fields. */
+/** Native requests are opaque. Only cross-protocol producers normalize generated history. */
 final class OpenAIResponsesRequestConverter implements ProtocolMessageConverter {
 
     private static final Logger log = LoggerFactory.getLogger(OpenAIResponsesRequestConverter.class);
@@ -26,17 +26,8 @@ final class OpenAIResponsesRequestConverter implements ProtocolMessageConverter 
             true, true, true, true, true, EnumSet.allOf(ContentMappingType.class));
     private static final ProtocolConversionProgram PROGRAM = ProtocolConversionProgram.singleRule(
             ProtocolType.OPENAI_RESPONSES, ProtocolType.OPENAI_RESPONSES, ProtocolConversionDirection.REQUEST,
-            "Responses client history compatibility", (source, requirement) -> normalizeInputItems(source),
-            List.of(FieldMapping.of("input[].author", "input[].author",
-                    "原样保留 author，包括 agent_message 必需的发送者身份", MappingLossiness.NONE),
-                    FieldMapping.of("input[role=assistant].content[].type=input_text", "input[].content[].type=output_text",
-                            "assistant 结构化历史使用输出文本类型，并移除仅输入块支持的缓存断点", MappingLossiness.PARTIAL)));
-
-    private final ProtocolJsonSupport json;
-
-    OpenAIResponsesRequestConverter(ProtocolJsonSupport json) {
-        this.json = json;
-    }
+            "Native Responses passthrough", (source, requirement) -> source,
+            List.of(FieldMapping.of("*", "*", "保留原始请求、历史和扩展字段", MappingLossiness.NONE)));
 
     @Override public ProtocolType sourceProtocol() { return ProtocolType.OPENAI_RESPONSES; }
     @Override public ProtocolType targetProtocol() { return ProtocolType.OPENAI_RESPONSES; }
@@ -49,13 +40,7 @@ final class OpenAIResponsesRequestConverter implements ProtocolMessageConverter 
         if (payload.protocol() != sourceProtocol()) {
             throw new ProtocolConversionException("Responses request converter requires OPENAI_RESPONSES input");
         }
-        JsonNode source = json.parse(payload.body(), "Responses request");
-        JsonNode target = PROGRAM.execute(source, requirement);
-        if (source == target) {
-            return ProtocolConversionResult.passthrough(payload);
-        }
-        return ProtocolConversionResult.of(sourceProtocol(), targetProtocol(),
-                json.stringify(target, "Responses request"), true, null);
+        return ProtocolConversionResult.passthrough(payload);
     }
 
     /** Shared by converters that produce Responses requests, including opaque history replay. */

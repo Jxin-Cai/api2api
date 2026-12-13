@@ -49,6 +49,7 @@ public class ResponsesImageBridge {
     private final ExecutableProtocolContract contract;
     private final ApiCredentialApplicationService credentials;
     private final GatewayStreamingResponseMapper streamingMapper;
+    private final boolean enabled;
     private final String defaultImageModel;
 
     public ResponsesImageBridge(ObjectMapper mapper, ResponsesImagePayloadMapper payloadMapper,
@@ -56,7 +57,9 @@ public class ResponsesImageBridge {
             GatewayIdentifierHelper identifiers, GatewayInvocationResponseMapper responseMapper,
             ExecutableProtocolContract contract, ApiCredentialApplicationService credentials,
             GatewayStreamingResponseMapper streamingMapper,
-            @Value("${api2api.gateway.responses-image-model:gpt-image-2.5}") String defaultImageModel) {
+            @Value("${api2api.gateway.responses-image-model:gpt-image-2.5}") String defaultImageModel,
+            @Value("${api2api.gateway.responses-image-bridge-enabled:false}") boolean enabled) {
+        this.enabled = enabled;
         this.mapper = mapper;
         this.payloadMapper = payloadMapper;
         this.gateway = gateway;
@@ -71,6 +74,7 @@ public class ResponsesImageBridge {
 
     public Optional<Object> tryHandle(String rawBody, String authorization, String apiKey, String requestId,
             InboundRequestContext inbound, HttpServletResponse httpResponse) throws IOException {
+        if (!enabled) return Optional.empty();
         ResponsesImageRequest request = ResponsesImageRequest.parse(mapper, rawBody, defaultImageModel, isCodex(inbound));
         if (request == null) return Optional.empty();
         InvokeGatewayCommand parent = requestMapper.toCommand(ContractBackedGatewayRequest.fromContract(
