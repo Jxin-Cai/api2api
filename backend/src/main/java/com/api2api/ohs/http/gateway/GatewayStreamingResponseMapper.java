@@ -47,26 +47,7 @@ public class GatewayStreamingResponseMapper {
             StreamingMetricsOutputStream trackedOutput = new StreamingMetricsOutputStream(outputStream,
                     () -> gatewayInvocationApplicationService.markFirstToken(streamingInvocation));
             try (ProviderStreamingResponse providerResponse = streamingInvocation.providerResponse()) {
-                if (streamingInvocation.requiresProtocolConversion()) {
-                    GatewayStreamingConversionContext conversionContext = GatewayStreamingConversionContext.of(
-                            providerResponse.protocol(),
-                            streamingInvocation.invocation().requestProtocol(),
-                            streamingInvocation.candidate().requestedModel(),
-                            streamingInvocation.candidate().providerChannelId(),
-                            streamingInvocation.candidate().upstreamModel()
-                    );
-                    usage = streamingConversionPort.transform(
-                            conversionContext,
-                            providerResponse.body(),
-                            trackedOutput
-                    );
-                } else {
-                    usage = streamingPassthroughPort.transferAndExtract(
-                            providerResponse.body(),
-                            trackedOutput,
-                            providerResponse.protocol()
-                    );
-                }
+                usage = transfer(streamingInvocation, trackedOutput);
                 trackedOutput.flush();
             } catch (IOException exception) {
                 if (ClientDisconnectDetector.isClientDisconnect(exception)) {
@@ -109,6 +90,18 @@ public class GatewayStreamingResponseMapper {
         };
 
         return responseBody;
+    }
+
+    /** Transfer into the client protocol, including when a bridge consumes the converted SSE. */
+    UnifiedTokenUsage transfer(GatewayStreamingInvocation invocation, OutputStream output) throws IOException {
+        ProviderStreamingResponse provider = invocation.providerResponse();
+        if (!invocation.requiresProtocolConversion()) {
+            return streamingPassthroughPort.transferAndExtract(provider.body(), output, provider.protocol());
+        }
+        var candidate = invocation.candidate();
+        var context = GatewayStreamingConversionContext.of(provider.protocol(), invocation.invocation().requestProtocol(),
+                candidate.requestedModel(), candidate.providerChannelId(), candidate.upstreamModel());
+        return streamingConversionPort.transform(context, provider.body(), output);
     }
 
     /**

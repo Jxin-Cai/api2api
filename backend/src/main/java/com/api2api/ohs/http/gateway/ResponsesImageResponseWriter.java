@@ -28,10 +28,18 @@ final class ResponsesImageResponseWriter {
         response.putNull("incomplete_details");
         response.putArray("output");
         response.putNull("usage");
-        response.set("tools", request.body().path("tools"));
-        response.set("tool_choice", request.body().path("tool_choice").isMissingNode()
-                ? mapper.getNodeFactory().textNode("auto") : request.body().path("tool_choice"));
-        response.put("parallel_tool_calls", request.body().path("parallel_tool_calls").asBoolean(true));
+        ObjectNode body = request.body();
+        response.set("tools", body.path("tools"));
+        response.set("tool_choice", body.path("tool_choice").isMissingNode()
+                ? mapper.getNodeFactory().textNode("auto") : body.path("tool_choice"));
+        response.put("parallel_tool_calls", body.path("parallel_tool_calls").asBoolean(true));
+    }
+
+    void startPlanner(JsonNode upstream) throws IOException {
+        for (String field : List.of("id", "created_at", "reasoning", "service_tier", "metadata", "text")) {
+            if (upstream.hasNonNull(field)) response.set(field, upstream.get(field));
+        }
+        start();
     }
 
     void start() throws IOException {
@@ -74,6 +82,10 @@ final class ResponsesImageResponseWriter {
         if (!image.hasNonNull("output_format")) image.put("output_format", "png");
         imageEvent("completed", index, mapper.createObjectNode());
         itemEvent("response.output_item.done", index, image);
+    }
+
+    void keepStreamedItem(JsonNode item) {
+        output().add(item);
     }
 
     void appendItem(JsonNode item) throws IOException {
@@ -186,9 +198,9 @@ final class ResponsesImageResponseWriter {
         event(type, mapper.createObjectNode().put("output_index", index).set("item", item));
     }
 
-    private void event(String type, ObjectNode fields) throws IOException {
+    void event(String type, ObjectNode fields) throws IOException {
         if (stream == null) return;
-        ObjectNode event = fields.deepCopy().put("type", type).put("sequence_number", sequence++);
+        ObjectNode event = fields.put("type", type).put("sequence_number", sequence++);
         stream.write(("event: " + type + "\ndata: " + event + "\n\n").getBytes(StandardCharsets.UTF_8));
         stream.flush();
     }

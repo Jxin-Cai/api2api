@@ -27,6 +27,7 @@ public class StreamingPassthroughUsageExtractor implements StreamingPassthroughP
     private static final Set<String> CLAUDE_TERMINAL_EVENTS = Set.of("message_stop", "error");
     private static final Set<String> RESPONSES_TERMINAL_EVENTS = Set.of(
             "response.completed",
+            "response.done",
             "response.failed",
             "response.incomplete",
             "error"
@@ -78,7 +79,7 @@ public class StreamingPassthroughUsageExtractor implements StreamingPassthroughP
         return extractByEvent(
                 input,
                 output,
-                Set.of("response.completed"),
+                Set.of("response.completed", "response.done", "response.incomplete"),
                 RESPONSES_TERMINAL_EVENTS,
                 this::tryExtractOpenAIResponsesUsage
         );

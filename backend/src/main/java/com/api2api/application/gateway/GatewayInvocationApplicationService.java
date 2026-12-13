@@ -525,7 +525,7 @@ public class GatewayInvocationApplicationService {
                     route.routePlan(),
                     routeFailure,
                     InvocationErrorType.CONVERSION_FAILED,
-                    UpstreamResponseMetadata.empty()
+                    UpstreamResponseMetadata.empty(), null
             );
         } catch (UpstreamGatewayException exception) {
             RouteFailure routeFailure = toRouteFailure(candidate, exception);
@@ -536,7 +536,7 @@ public class GatewayInvocationApplicationService {
                     route.routePlan(),
                     routeFailure,
                     InvocationErrorType.UPSTREAM_FAILED,
-                    exception.responseMetadata()
+                    exception.responseMetadata(), exception.statusCode()
             );
         } catch (RuntimeException exception) {
             RouteFailure routeFailure = toRouteFailure(candidate, mapUpstreamFailureType(exception), exception);
@@ -546,7 +546,7 @@ public class GatewayInvocationApplicationService {
                     route.routePlan(),
                     routeFailure,
                     InvocationErrorType.UPSTREAM_FAILED,
-                    UpstreamResponseMetadata.empty()
+                    UpstreamResponseMetadata.empty(), null
             );
         }
     }
@@ -594,7 +594,8 @@ public class GatewayInvocationApplicationService {
             RoutePlan routePlan,
             RouteFailure routeFailure,
             InvocationErrorType errorType,
-            UpstreamResponseMetadata upstreamMetadata
+            UpstreamResponseMetadata upstreamMetadata,
+            Integer upstreamStatusCode
     ) {
         FailoverResult failover = handleFailoverException(command, invocation, routePlan, routeFailure, errorType);
         if (failover.retryNext()) {
@@ -603,7 +604,7 @@ public class GatewayInvocationApplicationService {
         return StreamingRouteAttempt.terminal(GatewayStreamingInvocation.failed(
                 failover.invocation(),
                 command.getUsageRecordId(),
-                upstreamMetadata
+                upstreamMetadata, upstreamStatusCode
         ));
     }
 

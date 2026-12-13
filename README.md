@@ -228,7 +228,7 @@ curl http://localhost:8989/v1/responses \
 
 - 指定 `tool_choice: {"type":"image_generation"}`，或只有图片工具时指定 `required`：直接调用 Images 渠道。
 - 不指定 `tool_choice` 或使用 `auto`：网关把 `image_generation` 转成内部函数交给主模型，只有主模型实际选中时才走 Images 桥接。其他工具调用仍返回给客户端执行。
-- Codex 等客户端如果只声明了其他 tools、没有带上 `image_generation`，网关会在对外契约中注入该 hosted tool；发给主模型的仍是函数，避免自定义 Responses 上游因不认识 hosted tool 而整轮失败。
+- 网关通过 `User-Agent` 或 `originator` 识别 Codex，按需为其已有的工具列表补充图片工具。其他客户端显式声明 `image_generation` 时启用桥接，普通工具请求直接转发。
 - 主模型若返回 `image_generation_call`，也一律走 Images 桥接补全，不把上游未真正执行的 hosted 结果当成成功。
 - 自动选择路径上，主模型若因桥接工具集返回 4xx（非鉴权/限流），JSON 和流式请求都回退到普通 Responses 透传；流式回退发生在写出 SSE 之前，避免 Codex 把 `response.failed` 当成断流。
 - 使用 `none` 或指定其他工具：不会执行图片调用。
@@ -246,7 +246,7 @@ curl http://localhost:8989/v1/responses \
 自动选择路径会把这些字段转给主模型；`store` / `background` 在桥接响应中仍按无状态处理。
 暂不支持远程图片 URL 或 Files API 的 `file_id`；这些请求会明确报错。
 单次最多执行 4 个图片调用，并遵守更小的 `max_tool_calls`；编辑最多 16 张输入图，单张上限 50 MiB、合计 100 MiB。
-自动工具选择阶段等待主模型的完整响应；图片生成阶段实时转发部分图片事件。
+流式自动选择会实时转发主模型的文本、推理与普通工具参数增量，并据此记录首字耗时和 TPOT。网关在主模型完成后执行选中的图片调用，实时转发部分图片事件。
 
 ### Claude Messages
 

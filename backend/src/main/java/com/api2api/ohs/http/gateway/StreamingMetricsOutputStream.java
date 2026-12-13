@@ -90,7 +90,7 @@ final class StreamingMetricsOutputStream extends FilterOutputStream {
         return "error".equals(type) || "response.failed".equals(type);
     }
 
-    private static boolean hasOutput(String type, JsonNode node) {
+    static boolean hasOutput(String type, JsonNode node) {
         JsonNode delta = node.path("delta");
         if (OUTPUT_DELTAS.contains(type)) return present(delta);
         if ("content_block_delta".equals(type)) {

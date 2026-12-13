@@ -32,14 +32,14 @@ final class ResponsesImageRequest {
         this.functionName = candidate;
     }
 
-    static ResponsesImageRequest parse(ObjectMapper mapper, String rawBody, String defaultModel) {
+    static ResponsesImageRequest parse(ObjectMapper mapper, String rawBody, String defaultModel, boolean injectForCodex) {
         ObjectNode body = readObject(mapper, rawBody);
         List<ObjectNode> tools = new ArrayList<>();
         for (JsonNode tool : body.path("tools")) {
             if (IMAGE_TOOL.equals(tool.path("type").asText())) tools.add((ObjectNode) tool.deepCopy());
         }
         if (tools.isEmpty()) {
-            if (!shouldInject(body)) return null;
+            if (!injectForCodex || !shouldInject(body)) return null;
             ObjectNode injected = mapper.createObjectNode().put("type", IMAGE_TOOL);
             ((ArrayNode) body.get("tools")).add(injected);
             tools.add(injected.deepCopy());
@@ -115,9 +115,9 @@ final class ResponsesImageRequest {
 
     ObjectNode plannerRequest(ObjectMapper mapper) {
         ObjectNode planned = body.deepCopy();
-        planned.put("stream", false);
+        planned.put("stream", streaming());
         planned.put("store", false);
-        planned.remove("stream_options");
+        if (!streaming()) planned.remove("stream_options");
         ArrayNode tools = planned.putArray("tools");
         boolean disabled = !imageAllowed();
         for (JsonNode original : body.path("tools")) {
@@ -228,6 +228,7 @@ final class ResponsesImageRequest {
     private static boolean shouldInject(ObjectNode body) {
         JsonNode tools = body.path("tools");
         if (!tools.isArray() || tools.isEmpty()) return false;
+        if (hasFunction(tools, "api2api_generate_image") || hasFunction(tools, IMAGE_TOOL)) return false;
         return imageChoiceAllows(body);
     }
 

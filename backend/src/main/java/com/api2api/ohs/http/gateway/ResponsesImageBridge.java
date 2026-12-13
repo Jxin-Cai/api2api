@@ -8,7 +8,6 @@ import com.api2api.application.gateway.GatewayStreamingInvocation;
 import com.api2api.application.gateway.InboundRequestContext;
 import com.api2api.application.gateway.ProtocolOperation;
 import com.api2api.application.gateway.ProviderStreamingResponse;
-import com.api2api.application.gateway.StreamingPassthroughPort;
 import com.api2api.application.gateway.command.InvokeGatewayCommand;
 import com.api2api.domain.channel.model.ProtocolType;
 import com.api2api.domain.protocol.model.UnifiedTokenUsage;
@@ -19,9 +18,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -49,14 +48,14 @@ public class ResponsesImageBridge {
     private final GatewayInvocationResponseMapper responseMapper;
     private final ExecutableProtocolContract contract;
     private final ApiCredentialApplicationService credentials;
-    private final StreamingPassthroughPort passthrough;
+    private final GatewayStreamingResponseMapper streamingMapper;
     private final String defaultImageModel;
 
     public ResponsesImageBridge(ObjectMapper mapper, ResponsesImagePayloadMapper payloadMapper,
             GatewayInvocationApplicationService gateway, GatewayRequestMapper requestMapper,
             GatewayIdentifierHelper identifiers, GatewayInvocationResponseMapper responseMapper,
             ExecutableProtocolContract contract, ApiCredentialApplicationService credentials,
-            StreamingPassthroughPort passthrough,
+            GatewayStreamingResponseMapper streamingMapper,
             @Value("${api2api.gateway.responses-image-model:gpt-image-2.5}") String defaultImageModel) {
         this.mapper = mapper;
         this.payloadMapper = payloadMapper;
@@ -66,13 +65,13 @@ public class ResponsesImageBridge {
         this.responseMapper = responseMapper;
         this.contract = contract;
         this.credentials = credentials;
-        this.passthrough = passthrough;
+        this.streamingMapper = streamingMapper;
         this.defaultImageModel = defaultImageModel;
     }
 
     public Optional<Object> tryHandle(String rawBody, String authorization, String apiKey, String requestId,
             InboundRequestContext inbound, HttpServletResponse httpResponse) throws IOException {
-        ResponsesImageRequest request = ResponsesImageRequest.parse(mapper, rawBody, defaultImageModel);
+        ResponsesImageRequest request = ResponsesImageRequest.parse(mapper, rawBody, defaultImageModel, isCodex(inbound));
         if (request == null) return Optional.empty();
         InvokeGatewayCommand parent = requestMapper.toCommand(ContractBackedGatewayRequest.fromContract(
                 contract.parseGatewayRequest(ProtocolType.OPENAI_RESPONSES, rawBody)), authorization, apiKey,
@@ -84,64 +83,90 @@ public class ResponsesImageBridge {
                 ? payloadMapper.map(request, request.prompt(), null) : null;
         log.info("Responses image bridge accepted, requestId: {}, model: {}, imageModel: {}, forced: {}, streaming: {}",
                 parent.getGatewayRequestId().value(), request.model(), request.imageModel(), request.forced(), request.streaming());
-        ObjectNode planned = null;
-        if (forcedImage == null) {
-            try {
-                planned = plan(parent, request);
-            } catch (ResponsesImageBridgePassthrough exception) {
-                log.warn("Responses image bridge skipped after planner rejection, requestId: {}, status: {}",
-                        parent.getGatewayRequestId().value(), exception.statusCode());
-                return Optional.empty();
-            } catch (ResponsesImageBridgeFailure exception) {
-                if (!request.streaming()) return Optional.of(exception.response().toResponseEntity());
-                startSse(httpResponse);
-                StreamingResponseBody failed = output -> failStream(request, output, errorBody(exception.response()));
-                return Optional.of(failed);
-            }
+        InvokeGatewayCommand planner = forcedImage == null ? child(parent, ProtocolType.OPENAI_RESPONSES,
+                request.plannerRequest(mapper).toString(), ProtocolOperation.INVOKE) : null;
+        if (planner != null) {
+            log.info("Responses image planner, parentRequestId: {}, requestId: {}, streaming: {}",
+                    parent.getGatewayRequestId().value(), planner.getGatewayRequestId().value(), planner.isStreaming());
         }
         if (request.streaming()) {
-            startSse(httpResponse);
-            ObjectNode plannedResponse = planned;
-            StreamingResponseBody body = output -> {
-                ResponsesImageResponseWriter writer = new ResponsesImageResponseWriter(mapper, request, output);
-                try {
-                    writer.start();
-                    execute(parent, request, forcedImage, plannedResponse, writer);
-                } catch (ResponsesImageBridgeFailure exception) {
-                    writer.fail(errorBody(exception.response()));
-                } catch (BusinessException exception) {
-                    String type = List.of("TOKEN_QUOTA_EXHAUSTED", "MODEL_DAILY_LIMIT_EXCEEDED").contains(exception.code())
-                            ? "rate_limit_error" : "invalid_request_error";
-                    writer.fail(mapper.createObjectNode().put("type", type).put("code", exception.code()).put("message", exception.getMessage()));
-                } catch (GatewayProtocolException exception) {
-                    writer.fail(mapper.createObjectNode().put("type", exception.errorType()).put("message", exception.getMessage()));
-                } catch (IllegalStateException exception) {
-                    String code = exception.getMessage() == null ? "" : exception.getMessage().split(":", 2)[0];
-                    if (!List.of("API_CREDENTIAL_DISABLED", "MODEL_NOT_ALLOWED", "TOKEN_QUOTA_EXHAUSTED",
-                            "MODEL_DAILY_LIMIT_EXCEEDED").contains(code)) throw exception;
-                    String type = code.contains("QUOTA") || code.contains("LIMIT") ? "rate_limit_error" : "invalid_request_error";
-                    writer.fail(mapper.createObjectNode().put("type", type).put("code", code).put("message", exception.getMessage()));
-                }
-            };
-            return Optional.of(body);
+            return streamResponse(parent, request, forcedImage, planner, httpResponse);
+        }
+        ObjectNode planned = null;
+        if (planner != null) {
+            try {
+                planned = successfulJson(planner);
+            } catch (ResponsesImageBridgeFailure failure) {
+                if (isRecoverablePlannerFailure(failure.response().statusCode())) return Optional.empty();
+                return Optional.of(failure.response().toResponseEntity());
+            }
         }
         ResponsesImageResponseWriter writer = new ResponsesImageResponseWriter(mapper, request, null);
         try {
-            execute(parent, request, forcedImage, planned, writer);
+            if (forcedImage != null) {
+                generate(parent, forcedImage, writer);
+                writer.finish(null);
+            } else {
+                execute(parent, request, planned, writer, null);
+            }
             return Optional.of(GatewayRawResponse.of(writer.response().toString(), 200, MediaType.APPLICATION_JSON).toResponseEntity());
         } catch (ResponsesImageBridgeFailure exception) {
             return Optional.of(exception.response().toResponseEntity());
         }
     }
 
-    private void execute(InvokeGatewayCommand parent, ResponsesImageRequest request,
-            ResponsesImagePayloadMapper.ImageRequest forcedImage, ObjectNode planned, ResponsesImageResponseWriter writer)
-            throws IOException {
-        if (forcedImage != null) {
-            generate(parent, forcedImage, writer);
-            writer.finish(null);
-            return;
+    private Optional<Object> streamResponse(InvokeGatewayCommand parent, ResponsesImageRequest request,
+            ResponsesImagePayloadMapper.ImageRequest forcedImage, InvokeGatewayCommand planner, HttpServletResponse httpResponse) {
+        GatewayStreamingInvocation stream = planner == null ? null : gateway.openStreaming(planner);
+        if (stream != null && !stream.opened()) {
+            if (isRecoverablePlannerFailure(stream.upstreamStatusCode())) return Optional.empty();
+            GatewayRawResponse failure = responseMapper.toRawResponse(stream.invocation(), stream.upstreamMetadata());
+            return Optional.of(failure.toResponseEntity());
         }
+        startSse(httpResponse);
+        StreamingResponseBody body = output -> {
+            ResponsesImageResponseWriter writer = new ResponsesImageResponseWriter(mapper, request, output);
+            try {
+                if (stream == null) {
+                    writer.start();
+                    generate(parent, forcedImage, writer);
+                    writer.finish(null);
+                } else {
+                    var adapter = new ResponsesPlannerSseAdapter(mapper, request, writer,
+                            () -> gateway.markFirstToken(stream));
+                    ObjectNode plan = streamPlan(stream, adapter);
+                    execute(parent, request, plan, writer, adapter);
+                }
+            } catch (ResponsesImageBridgeFailure exception) {
+                writer.fail(errorBody(exception.response()));
+            } catch (BusinessException exception) {
+                String type = List.of("TOKEN_QUOTA_EXHAUSTED", "MODEL_DAILY_LIMIT_EXCEEDED").contains(exception.code())
+                        ? "rate_limit_error" : "invalid_request_error";
+                writer.fail(mapper.createObjectNode().put("type", type).put("code", exception.code()).put("message", exception.getMessage()));
+            } catch (GatewayProtocolException exception) {
+                writer.fail(mapper.createObjectNode().put("type", exception.errorType()).put("message", exception.getMessage()));
+            } catch (IllegalStateException exception) {
+                String code = exception.getMessage() == null ? "" : exception.getMessage().split(":", 2)[0];
+                if (!List.of("API_CREDENTIAL_DISABLED", "MODEL_NOT_ALLOWED", "TOKEN_QUOTA_EXHAUSTED",
+                        "MODEL_DAILY_LIMIT_EXCEEDED").contains(code)) throw exception;
+                String type = code.contains("QUOTA") || code.contains("LIMIT") ? "rate_limit_error" : "invalid_request_error";
+                writer.fail(mapper.createObjectNode().put("type", type).put("code", code).put("message", exception.getMessage()));
+            }
+        };
+        return Optional.of(body);
+    }
+
+    private static boolean isCodex(InboundRequestContext inbound) {
+        return inbound.headers().entrySet().stream()
+                .filter(header -> HttpHeaders.USER_AGENT.equalsIgnoreCase(header.getKey())
+                        || "originator".equalsIgnoreCase(header.getKey()))
+                .flatMap(header -> header.getValue().stream())
+                .map(value -> value.trim().toLowerCase(Locale.ROOT))
+                .anyMatch(value -> value.startsWith("codex_") || value.startsWith("codex-tui") || value.startsWith("codex "));
+    }
+
+    private void execute(InvokeGatewayCommand parent, ResponsesImageRequest request, ObjectNode planned,
+            ResponsesImageResponseWriter writer, ResponsesPlannerSseAdapter stream) throws IOException {
         writer.addUsage(planned.path("usage"), false);
         if (!planned.path("output").isArray()) throw ResponsesImageBridgeFailure.invalidUpstream("Responses planner is missing output");
         long imageCalls = 0;
@@ -150,9 +175,12 @@ public class ResponsesImageBridge {
             throw ResponsesImageBridgeFailure.invalidUpstream("Planner selected an image tool disallowed by tool_choice");
         }
         if (imageCalls > request.maxImageCalls()) throw ResponsesImageBridgeFailure.invalidUpstream("Too many image tool calls in a single response");
-        for (JsonNode item : planned.path("output")) {
+        JsonNode output = planned.path("output");
+        for (int index = 0; index < output.size(); index++) {
+            JsonNode item = output.get(index);
             if (!request.isImageCall(item)) {
-                writer.appendItem(item);
+                if (stream != null && stream.alreadyRelayed(index)) writer.keepStreamedItem(item);
+                else writer.appendItem(item);
                 continue;
             }
             if (!"completed".equals(planned.path("status").asText("completed"))) {
@@ -198,7 +226,7 @@ public class ResponsesImageBridge {
         UnifiedTokenUsage usage = UnifiedTokenUsage.unknown();
         try (ProviderStreamingResponse provider = invocation.providerResponse()) {
             ResponsesImageSseAdapter adapter = new ResponsesImageSseAdapter(mapper, writer, image, index);
-            usage = passthrough.transferAndExtract(provider.body(), adapter, ProtocolType.OPENAI_IMAGES);
+            usage = streamingMapper.transfer(invocation, adapter);
             // Some Images providers omit the optional SSE event: line, so account using terminal data too.
             adapter.finish();
             JsonNode imageUsage = adapter.completed().path("usage");
@@ -220,21 +248,34 @@ public class ResponsesImageBridge {
         gateway.completeStreamingSuccess(invocation, usage);
     }
 
-    private ObjectNode plan(InvokeGatewayCommand parent, ResponsesImageRequest request) {
-        try {
-            return successfulJson(child(parent, ProtocolType.OPENAI_RESPONSES,
-                    request.plannerRequest(mapper).toString(), ProtocolOperation.INVOKE));
-        } catch (ResponsesImageBridgeFailure exception) {
-            if (!request.forced() && isRecoverablePlannerFailure(exception)) {
-                throw new ResponsesImageBridgePassthrough(exception.response().statusCode());
+    private ObjectNode streamPlan(GatewayStreamingInvocation invocation, ResponsesPlannerSseAdapter adapter) throws IOException {
+        UnifiedTokenUsage usage = UnifiedTokenUsage.unknown();
+        ObjectNode plan;
+        try (ProviderStreamingResponse provider = invocation.providerResponse()) {
+            usage = streamingMapper.transfer(invocation, adapter);
+            plan = adapter.plan();
+        } catch (IOException exception) {
+            if (ClientDisconnectDetector.isClientDisconnect(exception)) {
+                gateway.completeStreamingClientDisconnect(invocation, usage);
+                throw exception;
             }
-            throw exception;
+            gateway.completeStreamingFailure(invocation, new UncheckedIOException(exception));
+            throw ResponsesImageBridgeFailure.invalidUpstream("Responses stream was interrupted");
+        } catch (RuntimeException exception) {
+            if (ClientDisconnectDetector.isClientDisconnect(exception)) {
+                gateway.completeStreamingClientDisconnect(invocation, usage);
+                throw exception;
+            }
+            gateway.completeStreamingFailure(invocation, exception);
+            if (exception instanceof ResponsesImageBridgeFailure failure) throw failure;
+            throw ResponsesImageBridgeFailure.invalidUpstream("Responses stream conversion failed");
         }
+        gateway.completeStreamingSuccess(invocation, usage);
+        return plan;
     }
 
-    private static boolean isRecoverablePlannerFailure(ResponsesImageBridgeFailure exception) {
-        int status = exception.response().statusCode();
-        return status >= 400 && status < 500 && status != 401 && status != 403 && status != 429;
+    private static boolean isRecoverablePlannerFailure(Integer status) {
+        return status != null && status >= 400 && status < 500 && status != 401 && status != 403 && status != 429;
     }
 
     private ObjectNode successfulJson(InvokeGatewayCommand command) {
@@ -258,12 +299,6 @@ public class ResponsesImageBridge {
         httpResponse.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
         httpResponse.setHeader(HttpHeaders.CACHE_CONTROL, "no-cache");
         httpResponse.setHeader("X-Accel-Buffering", "no");
-    }
-
-    private void failStream(ResponsesImageRequest request, OutputStream output, ObjectNode error) throws IOException {
-        ResponsesImageResponseWriter writer = new ResponsesImageResponseWriter(mapper, request, output);
-        writer.start();
-        writer.fail(error);
     }
 
     private ObjectNode errorBody(GatewayRawResponse response) {

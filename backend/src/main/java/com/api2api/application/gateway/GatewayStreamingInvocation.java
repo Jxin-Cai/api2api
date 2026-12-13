@@ -15,14 +15,17 @@ public final class GatewayStreamingInvocation {
     private final RouteCandidate candidate;
     private final ProviderStreamingResponse providerResponse;
     private final UpstreamResponseMetadata upstreamMetadata;
+    private final Integer upstreamStatusCode;
 
     private GatewayStreamingInvocation(
             GatewayInvocation invocation,
             UsageRecordId usageRecordId,
             RouteCandidate candidate,
             ProviderStreamingResponse providerResponse,
-            UpstreamResponseMetadata upstreamMetadata
+            UpstreamResponseMetadata upstreamMetadata,
+            Integer upstreamStatusCode
     ) {
+        this.upstreamStatusCode = upstreamStatusCode;
         this.invocation = Objects.requireNonNull(invocation, "Gateway invocation must not be null");
         this.usageRecordId = Objects.requireNonNull(usageRecordId, "Usage record id must not be null");
         this.candidate = candidate;
@@ -40,7 +43,7 @@ public final class GatewayStreamingInvocation {
             ProviderStreamingResponse providerResponse
     ) {
         return new GatewayStreamingInvocation(
-                invocation, usageRecordId, candidate, providerResponse, UpstreamResponseMetadata.empty());
+                invocation, usageRecordId, candidate, providerResponse, UpstreamResponseMetadata.empty(), providerResponse.statusCode());
     }
 
     public static GatewayStreamingInvocation failed(GatewayInvocation invocation, UsageRecordId usageRecordId) {
@@ -52,7 +55,16 @@ public final class GatewayStreamingInvocation {
             UsageRecordId usageRecordId,
             UpstreamResponseMetadata upstreamMetadata
     ) {
-        return new GatewayStreamingInvocation(invocation, usageRecordId, null, null, upstreamMetadata);
+        return failed(invocation, usageRecordId, upstreamMetadata, null);
+    }
+
+    public static GatewayStreamingInvocation failed(GatewayInvocation invocation, UsageRecordId usageRecordId,
+            UpstreamResponseMetadata upstreamMetadata, Integer upstreamStatusCode) {
+        return new GatewayStreamingInvocation(invocation, usageRecordId, null, null, upstreamMetadata, upstreamStatusCode);
+    }
+
+    public Integer upstreamStatusCode() {
+        return upstreamStatusCode;
     }
 
     /**

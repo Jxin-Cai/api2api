@@ -61,11 +61,11 @@ class ResponsesImageBridgeTest {
         GatewayProtocolErrorBodyBuilder errors = new GatewayProtocolErrorBodyBuilder(json);
         GatewayInvocationResponseMapper responses = new GatewayInvocationResponseMapper(json, errors);
         ProtocolContractRegistry contract = new ProtocolContractRegistry(json);
-        ResponsesImageBridge bridge = new ResponsesImageBridge(json, new ResponsesImagePayloadMapper(json, multipart),
-                gateway, requestMapper, identifiers, responses, contract, credentials,
-                new StreamingPassthroughUsageExtractor(json), "gpt-image-2.5");
         GatewayStreamingResponseMapper streamingResponses = new GatewayStreamingResponseMapper(
                 gateway, mock(GatewayStreamingConversionPort.class), new StreamingPassthroughUsageExtractor(json));
+        ResponsesImageBridge bridge = new ResponsesImageBridge(json, new ResponsesImagePayloadMapper(json, multipart),
+                gateway, requestMapper, identifiers, responses, contract, credentials,
+                streamingResponses, "gpt-image-2.5");
         GatewayProtocolController controller = new GatewayProtocolController(credentials, keyHelper, gateway,
                 requestMapper, responses, streamingResponses, contract,
                 mock(MultipartFormRequestReader.class), multipart, bridge,
@@ -452,7 +452,8 @@ class ResponsesImageBridgeTest {
         ObjectNode request = json.createObjectNode().put("model", "gpt-5.6-sol").put("input", "Draw a blue cat");
         request.putArray("tools").addObject().put("type", "function").put("name", "shell");
         // Act
-        send(request).andExpect(status().isOk());
+        mvc.perform(post("/v1/responses").header("Authorization", "Bearer test-key").header("User-Agent", "codex_cli_rs/1.0")
+                .contentType(MediaType.APPLICATION_JSON).content(request.toString())).andExpect(status().isOk());
         // Assert
         JsonNode planned = json.readTree(calls.get(0).getRequestBody()).path("tools");
         assertThat(planned.get(1).path("name").asText()).isEqualTo("api2api_generate_image");
@@ -489,6 +490,99 @@ class ResponsesImageBridgeTest {
     }
 
     @Test
+    void test_plain_tool_stream_skips_image_planning() throws Exception {
+        ObjectNode request = base().put("stream", true);
+        request.putArray("tools").addObject().put("type", "function").put("name", "shell");
+        serveStreams("""
+                data: {"type":"response.output_text.delta","delta":"Hi"}
+
+                data: {"type":"response.completed","response":{"usage":{"input_tokens":3,"output_tokens":2}}}
+
+                """, null);
+
+        List<JsonNode> events = stream(request);
+
+        assertThat(calls).singleElement().satisfies(command -> {
+            assertThat(command.isStreaming()).isTrue();
+            assertThat(command.getRequestBody()).isEqualTo(request.toString());
+        });
+        assertThat(events).hasSize(2);
+        verify(gateway).markFirstToken(any());
+        verify(gateway, never()).invokeOutcome(any());
+    }
+
+    @Test
+    void test_streams_external_tool_and_hides_internal_image_call_until_planner_completes() throws Exception {
+        selectImage();
+        ObjectNode plan = (ObjectNode) json.readTree(plannerResponse);
+        JsonNode image = plan.at("/output/0");
+        ObjectNode external = plan.withArray("output").addObject().put("type", "function_call").put("name", "shell")
+                .put("id", "fc_external").put("arguments", "{}");
+        serveStreams("""
+                data: {"type":"response.created","response":{"id":"resp_1","tools":[{"name":"api2api_generate_image"}]}}
+
+                data: {"type":"response.output_item.added","output_index":0,"item":%s}
+
+                data: {"type":"response.function_call_arguments.delta","item_id":"fc_internal","delta":"hidden"}
+
+                data: {"type":"response.output_item.added","output_index":1,"item":%s}
+
+                data: {"type":"response.function_call_arguments.delta","output_index":1,"item_id":"fc_external","delta":"{}"}
+
+                data: {"type":"response.output_item.done","output_index":1,"item":%s}
+
+                data: {"type":"response.completed","response":%s}
+
+                """.formatted(image, external, external, plan), """
+                data: {"type":"image_generation.completed","b64_json":"aW1hZ2U=","usage":{"input_tokens":10,"output_tokens":20}}
+
+                """);
+
+        List<JsonNode> events = stream(base().put("stream", true));
+
+        assertThat(calls).extracting(InvokeGatewayCommand::getRequestProtocol)
+                .containsExactly(ProtocolType.OPENAI_RESPONSES, ProtocolType.OPENAI_IMAGES);
+        assertThat(events.toString()).doesNotContain("api2api_generate_image", "fc_internal", "hidden");
+        assertThat(events).filteredOn(event -> "response.function_call_arguments.delta".equals(event.path("type").asText()))
+                .singleElement().satisfies(event -> assertThat(event.path("item_id").asText()).isEqualTo("fc_external"));
+        for (int i = 0; i < events.size(); i++) assertThat(events.get(i).path("sequence_number").asInt()).isEqualTo(i);
+        JsonNode result = events.get(events.size() - 1).path("response");
+        assertThat(result.at("/output/0/result").asText()).isEqualTo("aW1hZ2U=");
+        assertThat(result.at("/output/1/name").asText()).isEqualTo("shell");
+        assertThat(result.at("/usage/output_tokens").asInt()).isEqualTo(26);
+        verify(gateway, times(2)).completeStreamingSuccess(any(), any());
+    }
+
+    @Test
+    void test_planner_error_after_output_fails_once_without_replaying() throws Exception {
+        serveStreams("""
+                data: {"type":"response.reasoning_summary_text.delta","output_index":0,"delta":"Thinking"}
+
+                data: {"type":"response.error","code":"upstream_error","message":"Interrupted"}
+
+                """, null);
+        List<JsonNode> events = stream(base().put("stream", true));
+        assertThat(events.get(events.size() - 1).at("/response/error/message").asText()).isEqualTo("Interrupted");
+        assertThat(calls).hasSize(1);
+        verify(gateway).markFirstToken(any());
+        verify(gateway).completeStreamingFailure(any(), any());
+        verify(gateway, never()).completeStreamingSuccess(any(), any());
+    }
+
+    @Test
+    void test_truncated_planner_fails_without_replaying_or_executing_images() throws Exception {
+        serveStreams("""
+                data: {"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"api2api_generate_image"}}
+
+                """, null);
+        List<JsonNode> events = stream(base().put("stream", true));
+        assertThat(events).extracting(event -> event.path("type").asText()).contains("response.failed").doesNotContain("response.completed");
+        assertThat(calls).hasSize(1);
+        verify(gateway).completeStreamingFailure(any(), any());
+        verify(gateway, never()).completeStreamingSuccess(any(), any());
+    }
+
+    @Test
     void test_falls_back_to_passthrough_when_planner_rejects_bridged_tools() throws Exception {
         // Arrange
         rejectBridgedPlanner();
@@ -499,8 +593,7 @@ class ResponsesImageBridgeTest {
     @Test
     void test_falls_back_to_passthrough_when_planner_rejects_bridged_tools_on_stream() throws Exception {
         // Arrange
-        rejectBridgedPlanner();
-        streamResponses("event: response.completed\ndata: {\"type\":\"response.completed\","
+        streamAfterPlannerRejection("event: response.completed\ndata: {\"type\":\"response.completed\","
                 + "\"response\":{\"id\":\"resp_upstream\",\"status\":\"completed\"}}\n\n");
         // Act
         List<JsonNode> events = stream(base().put("stream", true));
@@ -512,8 +605,7 @@ class ResponsesImageBridgeTest {
     @Test
     void test_omits_bridged_function_when_stream_falls_back_after_planner_rejection() throws Exception {
         // Arrange
-        rejectBridgedPlanner();
-        streamResponses("event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n");
+        streamAfterPlannerRejection("event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n");
         // Act
         stream(base().put("stream", true));
         // Assert
@@ -589,10 +681,14 @@ class ResponsesImageBridgeTest {
         return events;
     }
 
-    private void streamResponses(String events) {
+    private void streamAfterPlannerRejection(String events) {
         when(gateway.openStreaming(any())).thenAnswer(invocation -> {
             InvokeGatewayCommand command = invocation.getArgument(0);
             calls.add(command);
+            if (command.getRequestBody().contains("api2api_generate_image")) {
+                return GatewayStreamingInvocation.failed(mock(GatewayInvocation.class), command.getUsageRecordId(),
+                        UpstreamResponseMetadata.empty(), 400);
+            }
             return GatewayStreamingInvocation.opened(mock(GatewayInvocation.class), command.getUsageRecordId(),
                     mock(RouteCandidate.class), ProviderStreamingResponse.of(ProtocolType.OPENAI_RESPONSES, 200,
                             Map.of("Content-Type", List.of("text/event-stream")),
@@ -601,11 +697,17 @@ class ResponsesImageBridgeTest {
     }
 
     private void streamImages(String events) {
+        serveStreams(null, events);
+    }
+
+    private void serveStreams(String responses, String images) {
         when(gateway.openStreaming(any())).thenAnswer(invocation -> {
             InvokeGatewayCommand command = invocation.getArgument(0);
             calls.add(command);
+            ProtocolType protocol = command.getRequestProtocol();
+            String events = protocol == ProtocolType.OPENAI_IMAGES ? images : responses;
             return GatewayStreamingInvocation.opened(mock(GatewayInvocation.class), command.getUsageRecordId(),
-                    mock(RouteCandidate.class), ProviderStreamingResponse.of(ProtocolType.OPENAI_IMAGES, 200,
+                    mock(RouteCandidate.class), ProviderStreamingResponse.of(protocol, 200,
                             Map.of("Content-Type", List.of("text/event-stream")),
                             new ByteArrayInputStream(events.getBytes(StandardCharsets.UTF_8))));
         });

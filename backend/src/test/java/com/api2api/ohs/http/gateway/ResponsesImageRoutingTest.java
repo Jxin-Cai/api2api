@@ -40,11 +40,11 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -63,19 +63,21 @@ class ResponsesImageRoutingTest {
     private final ProviderChannelRepository channels = mock(ProviderChannelRepository.class);
     private final ApiCredentialRepository credentials = mock(ApiCredentialRepository.class);
     private ResponsesImageBridge bridge;
+    private final AtomicReference<Instant> now = new AtomicReference<>(NOW);
+    private final ProtocolConversionDefinitionRepository definitions = mock(ProtocolConversionDefinitionRepository.class);
     private final ModelGroupRepository groups = mock(ModelGroupRepository.class);
     private com.api2api.domain.credential.model.ModelGroup group;
     private final com.api2api.application.quota.TokenQuotaService quotas = mock(com.api2api.application.quota.TokenQuotaService.class);
 
     @BeforeEach
     void setUp() {
-        Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+        Clock clock = mock(Clock.class);
+        when(clock.instant()).thenAnswer(call -> now.get());
         GatewayApiKeyHashHelper hash = new GatewayApiKeyHashHelper();
         GatewayIdentifierHelper ids = new GatewayIdentifierHelper();
         when(credentials.findByKeyHash(any())).thenReturn(Optional.of(credential(true, TokenLimit.unlimited())));
         when(usage.sumActualTokensByApiCredential(any())).thenReturn(BigDecimal.ZERO);
         when(channels.findEnabledForRouting()).thenReturn(List.of(channel(1, 20), channel(2, 10)));
-        ProtocolConversionDefinitionRepository definitions = mock(ProtocolConversionDefinitionRepository.class);
         when(definitions.findAll()).thenReturn(List.of(definition()));
         PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
         when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
@@ -95,10 +97,74 @@ class ResponsesImageRoutingTest {
                 new GatewayRequestMapper(hash, ids), ids,
                 new GatewayInvocationResponseMapper(json, new GatewayProtocolErrorBodyBuilder(json)),
                 new ProtocolContractRegistry(json), mock(ApiCredentialApplicationService.class),
-                new StreamingPassthroughUsageExtractor(json), "gpt-image-2.5");
+                new GatewayStreamingResponseMapper(gateway, mock(GatewayStreamingConversionPort.class),
+                        new StreamingPassthroughUsageExtractor(json)), "gpt-image-2.5");
         when(upstream.forward(any(), anyString(), anyBoolean(), any())).thenReturn(ProviderGatewayResponse.of(
                 ProtocolType.OPENAI_IMAGES, 200, Map.of(),
                 "{\"data\":[{\"b64_json\":\"aW1hZ2U=\"}],\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}", false));
+    }
+
+    @Test
+    void test_streams_codex_text_before_completion_and_settles_real_latency() throws Exception {
+        ProtocolType protocol = ProtocolType.OPENAI_RESPONSES;
+        ModelName model = ModelName.of("gpt-6.3-astra");
+        when(channels.findEnabledForRouting()).thenReturn(List.of(ProviderChannel.rehydrate(
+                ProviderChannelId.of(3L), ProviderChannelName.of("Responses"), ProviderHost.of("https://example.com"),
+                ProviderKeyRef.of("TEST_PROVIDER_KEY"), ProviderModelsPath.DEFAULT, 10,
+                Set.of(ChannelProtocolMapping.of(protocol, protocol)),
+                List.of(ChannelModelSupport.create(ChannelModelSupportId.of(3L), model, model, protocol,
+                        RoutePriority.of(1), false, ModelSupportSource.MANUAL, NOW)), ProviderChannelStatus.ENABLED, NOW, NOW)));
+        when(definitions.findAll()).thenReturn(List.of(ProtocolConversionDefinition.create(
+                ProtocolConversionDefinitionId.of(2L), protocol, protocol,
+                ConversionCapability.of(true, true, true, true, true, Set.of(ContentMappingType.TEXT, ContentMappingType.TOOL_CALL)),
+                mapping(MappingDirection.REQUEST), mapping(MappingDirection.RESPONSE), ConversionImplementationStatus.IMPLEMENTED, NOW)));
+        String first = """
+                data: {"type":"response.created","response":{"id":"resp_1"}}
+
+                data: {"type":"response.output_text.delta","output_index":0,"delta":"Hello"}
+
+                """;
+        String last = """
+                data: {"type":"response.output_text.delta","output_index":0,"delta":" world"}
+
+                data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","usage":{"input_tokens":10,"output_tokens":5},"output":[{"type":"message","content":[{"type":"output_text","text":"Hello world"}]}]}}
+
+                """;
+        ByteArrayOutputStream client = new ByteArrayOutputStream();
+        var body = new ByteArrayInputStream((first + last).getBytes(StandardCharsets.UTF_8)) {
+            @Override public int available() { return 0; }
+            @Override public int read(byte[] buffer, int offset, int length) {
+                if (pos == 0) {
+                    now.set(NOW.plusMillis(120));
+                    return super.read(buffer, offset, Math.min(length, first.length()));
+                }
+                assertThat(client.toString(StandardCharsets.UTF_8)).contains("Hello");
+                now.set(NOW.plusMillis(320));
+                return super.read(buffer, offset, length);
+            }
+        };
+        when(upstream.openStream(any(), anyString(), any())).thenReturn(ProviderStreamingResponse.of(protocol, 200, Map.of(), body));
+        String request = """
+                {"model":"gpt-6.3-astra","stream":true,"input":"Hello","tools":[{"type":"function","name":"shell"}],
+                 "stream_options":{"include_obfuscation":false}}
+                """;
+        var inbound = InboundRequestContext.ofHeaders(Map.of("originator", List.of("codex_app")));
+        var result = bridge.tryHandle(request, "Bearer test-key", null, null, inbound, new MockHttpServletResponse()).orElseThrow();
+        ArgumentCaptor<UsageRecord> reservation = ArgumentCaptor.forClass(UsageRecord.class);
+        verify(usage).save(reservation.capture());
+        assertThat(reservation.getValue().streaming()).isTrue();
+        ((StreamingResponseBody) result).writeTo(client);
+
+        ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+        verify(upstream).openStream(any(), payload.capture(), any());
+        assertThat(payload.getValue()).contains("api2api_generate_image", "\"stream\":true", "include_obfuscation");
+        assertThat(client.toString(StandardCharsets.UTF_8)).contains("resp_1", "response.completed")
+                .doesNotContain("api2api_generate_image", "\"delta\":\"Hello world\"");
+        ArgumentCaptor<UsageRecord> record = ArgumentCaptor.forClass(UsageRecord.class);
+        verify(usage).update(record.capture());
+        assertThat(record.getValue().streaming()).isTrue();
+        assertThat(record.getValue().firstTokenMillis()).isEqualTo(120L);
+        assertThat(record.getValue().getTpotMillis()).isEqualTo(50.0);
     }
 
     @Test
